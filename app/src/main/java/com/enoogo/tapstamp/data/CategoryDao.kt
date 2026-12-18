@@ -17,6 +17,6 @@ interface CategoryDao {
     @Query("DELETE FROM categories WHERE id = :id")
     suspend fun deleteById(id: Long)
 
-    @Query("SELECT COUNT(*) FROM categories")
-    suspend fun count(): Int
+    @Query("UPDATE categories SET createdAtMillis = :createdAt WHERE id = :id")
+    suspend fun restoreCreationTime(id: Long, createdAt: Long)
 }

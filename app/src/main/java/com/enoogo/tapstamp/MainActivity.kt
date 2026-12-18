@@ -6,8 +6,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.enoogo.tapstamp.data.DataStoreActiveCategoryStore
-import com.enoogo.tapstamp.data.TapstampDatabase
+import com.enoogo.tapstamp.data.EntryLocator
 import com.enoogo.tapstamp.data.RoomLogEntryRepository
+import com.enoogo.tapstamp.data.TapstampDatabase
 import com.enoogo.tapstamp.ui.TapstampScreen
 import com.enoogo.tapstamp.ui.TapstampViewModel
 import com.enoogo.tapstamp.ui.theme.TapstampTheme
@@ -17,13 +18,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val database = TapstampDatabase.getInstance(applicationContext)
-        val repository = RoomLogEntryRepository(
-            dao = database.logEntryDao(),
-            categoryDao = database.categoryDao(),
-        )
+        val repository = RoomLogEntryRepository(database)
         val activeCategoryStore = DataStoreActiveCategoryStore(applicationContext)
         val factory = TapstampViewModel.Factory(
             repository = repository,
+            locator = EntryLocator(applicationContext),
             activeCategoryStore = activeCategoryStore,
         )
 

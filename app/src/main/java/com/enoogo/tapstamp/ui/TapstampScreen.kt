@@ -1,5 +1,6 @@
 package com.enoogo.tapstamp.ui
 
+import android.Manifest
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -26,7 +27,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -47,13 +50,15 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Numbers
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -90,11 +95,13 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,6 +117,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -117,10 +125,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.enoogo.tapstamp.R
 import com.enoogo.tapstamp.data.CategoryEntity
 import com.enoogo.tapstamp.data.LogEntryEntity
+import com.enoogo.tapstamp.data.locationGranted
 import com.enoogo.tapstamp.domain.EnrichedLogEntry
 import com.enoogo.tapstamp.domain.NumberFormatter
 import com.enoogo.tapstamp.domain.PeriodSummary
@@ -135,14 +146,11 @@ import com.enoogo.tapstamp.ui.theme.NumericReadoutStyle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class ExportFormat { CSV, JSON }
-
-private data class PendingExportRequest(
-    val format: ExportFormat,
-    val currentPeriodOnly: Boolean,
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -158,55 +166,70 @@ fun TapstampScreen(
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
+    val inputFocus = rememberInputFocus()
+    val listState = rememberLazyListState()
+    val chartState = rememberLazyListState()
+    var launchPending by rememberSaveable { mutableStateOf(true) }
+    var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var infoId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showCategoriesSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
     var showClearAllDialog by remember { mutableStateOf(false) }
     var showClearCategoryDialog by remember { mutableStateOf(false) }
     var categoryPendingDelete by remember { mutableStateOf<CategoryEntity?>(null) }
-    var pendingExport by remember { mutableStateOf<PendingExportRequest?>(null) }
+    var exportPeriodOnly by rememberSaveable { mutableStateOf(false) }
+
+    val requestLocation = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        val granted = result.values.any { it }
+        viewModel.setRecordLocation(granted)
+        if (!granted) {
+            showSettingsSheet = false
+            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.location_denied)) }
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.cancelLocations() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (uiState.recordLocation && !context.locationGranted()) viewModel.setRecordLocation(false)
+    }
+    LaunchedEffect(uiState.recordLocation) {
+        if (uiState.recordLocation && !context.locationGranted()) viewModel.setRecordLocation(false)
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.locationUnavailable.collect {
+            snackbarHostState.showSnackbar(context.getString(R.string.location_unavailable))
+        }
+    }
+    val openImport = rememberImportLauncher(viewModel, snackbarHostState)
+
+    fun finishExport(uri: Uri?, format: ExportFormat) {
+        if (uri == null) return
+        val currentPeriodOnly = exportPeriodOnly
+        val count = if (currentPeriodOnly) uiState.analytics.enrichedEntries.size else uiState.allEntries.size
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                val content = when (format) {
+                    ExportFormat.CSV -> viewModel.buildCsvExport(currentPeriodOnly)
+                    ExportFormat.JSON -> viewModel.buildJsonExport(currentPeriodOnly)
+                }
+                writeTextToUri(context, uri, content)
+            }
+            snackbarHostState.showSnackbar(
+                if (ok) context.getString(R.string.export_success, count) else context.getString(R.string.export_error),
+            )
+        }
+    }
 
     val createCsvLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/csv"),
-    ) { uri: Uri? ->
-        val req = pendingExport
-        pendingExport = null
-        if (uri != null && req != null) {
-            val content = viewModel.buildCsvExport(req.currentPeriodOnly)
-            val count = if (req.currentPeriodOnly) uiState.analytics.enrichedEntries.size else uiState.allEntries.size
-            val ok = writeTextToUri(context, uri, content)
-            scope.launch {
-                snackbarHostState.showSnackbar(
-                    if (ok) context.getString(R.string.export_success, count)
-                    else context.getString(R.string.export_error),
-                )
-            }
-        }
-    }
-
+        ActivityResultContracts.CreateDocument("text/csv"),
+    ) { finishExport(it, ExportFormat.CSV) }
     val createJsonLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri: Uri? ->
-        val req = pendingExport
-        pendingExport = null
-        if (uri != null && req != null) {
-            val content = viewModel.buildJsonExport(req.currentPeriodOnly)
-            val count = if (req.currentPeriodOnly) uiState.analytics.enrichedEntries.size else uiState.allEntries.size
-            val ok = writeTextToUri(context, uri, content)
-            scope.launch {
-                snackbarHostState.showSnackbar(
-                    if (ok) context.getString(R.string.export_success, count)
-                    else context.getString(R.string.export_error),
-                )
-            }
-        }
-    }
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { finishExport(it, ExportFormat.JSON) }
 
-    val handleSubmit: () -> Unit = {
-        viewModel.submitEntry()
-        runCatching { focusRequester.requestFocus() }
-        keyboardController?.show()
-    }
+    val handleSubmit: () -> Unit = { viewModel.submitEntry() }
 
     val handleDeleteEntry: (LogEntryEntity) -> Unit = { entry ->
         viewModel.deleteEntry(entry)
@@ -226,9 +249,10 @@ fun TapstampScreen(
     Scaffold(
         modifier = modifier
             .fillMaxSize()
-            .imePadding(),
+            .imePadding()
+            .then(inputFocus.container),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState, modifier = Modifier.navigationBarsPadding()) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -244,12 +268,12 @@ fun TapstampScreen(
                             color = MaterialTheme.colorScheme.primaryContainer,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Numbers,
+                                painter = painterResource(R.drawable.ic_more_time),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier
-                                    .padding(7.dp)
-                                    .size(20.dp),
+                                    .padding(6.dp)
+                                    .size(24.dp),
                             )
                         }
                         Column {
@@ -269,7 +293,7 @@ fun TapstampScreen(
                 },
                 actions = {
                     FilledTonalButton(
-                        onClick = { showCategoriesSheet = true },
+                        onClick = { inputFocus.dismiss(); showCategoriesSheet = true },
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         modifier = Modifier
                             .padding(end = 4.dp)
@@ -284,7 +308,7 @@ fun TapstampScreen(
                         Text(text = stringResource(R.string.action_new_category))
                     }
                     IconButton(
-                        onClick = { showSettingsSheet = true },
+                        onClick = { inputFocus.dismiss(); showSettingsSheet = true },
                         modifier = Modifier.testTag("settings_button"),
                     ) {
                         Icon(
@@ -304,139 +328,70 @@ fun TapstampScreen(
                 .navigationBarsPadding(),
         ) {
             val isExpanded = maxWidth >= 840.dp
-            if (isExpanded) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                ) {
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(0.44f)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
-                    ) {
-                        item(key = "quick_log") {
-                            QuickLogInputCard(
-                                allowText = uiState.allowText,
-                                inputText = uiState.inputText,
-                                pendingTimestampMillis = uiState.pendingStartTimestampMillis,
-                                inputError = uiState.inputError,
-                                activeCategoryName = uiState.activeCategory?.name ?: "General",
-                                lastCategoryValue = uiState.lastCategoryValue,
-                                focusRequester = focusRequester,
-                                onInputChanged = viewModel::onInputChanged,
-                                onClearInput = {
-                                    viewModel.clearInput()
-                                    focusRequester.requestFocus()
-                                },
-                                onSubmit = handleSubmit,
-                            )
-                        }
-                        item(key = "category_strip") {
-                            CategorySelectorStrip(
-                                categories = uiState.categories,
-                                activeCategory = uiState.activeCategory,
-                                countsByCategory = uiState.categoryEntryCounts,
-                                onSelectCategory = viewModel::selectCategory,
-                                onOpenManager = { showCategoriesSheet = true },
-                            )
-                        }
-                        item(key = "period_controls") {
-                            TimeframeAndPeriodCard(
-                                timeframe = uiState.timeframe,
-                                periodLabel = uiState.analytics.bounds.label,
-                                isCurrentPeriod = uiState.analytics.bounds.isCurrentPeriod,
-                                onSelectTimeframe = viewModel::selectTimeframe,
-                                onStepPeriod = viewModel::stepPeriod,
-                                onJumpCurrent = viewModel::jumpToCurrentPeriod,
-                            )
-                        }
-                        item(key = "entries_header") {
-                            EntriesSectionHeader(
-                                categoryName = uiState.activeCategory?.name,
-                                count = uiState.analytics.enrichedEntries.size,
-                            )
-                        }
-                        if (uiState.analytics.enrichedEntries.isEmpty()) {
-                            item(key = "empty_entries") {
-                                EmptyEntriesCard(
-                                    hasAnyData = (uiState.categoryEntryCounts[uiState.activeCategory?.id] ?: 0) > 0,
-                                )
-                            }
-                        } else {
-                            items(
-                                items = uiState.analytics.enrichedEntries.asReversed(),
-                                key = { it.entry.id },
-                            ) { enriched ->
-                                LoggedEntryRowCard(
-                                    item = enriched,
-                                    timeframe = uiState.timeframe,
-                                    onDelete = { handleDeleteEntry(enriched.entry) },
-                                )
-                            }
-                        }
-                    }
-
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(0.56f)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
-                    ) {
-                        item(key = "kpi_summary") {
-                            PeriodSummaryStrip(summary = uiState.analytics.summary)
-                        }
-                        item(key = "values_chart") {
-                            ValuesLineChartCard(
-                                points = uiState.analytics.valueSeries,
-                                xTicks = uiState.analytics.valueAxisTicks,
-                                timeframe = uiState.timeframe,
-                                aggregation = uiState.aggregation,
-                                onAggregationChange = viewModel::selectAggregation,
-                            )
-                        }
-                        item(key = "rate_chart") {
-                            RateOfChangeChartCard(
-                                points = uiState.analytics.rateSeries,
-                                xTicks = uiState.analytics.rateAxisTicks,
-                            )
-                        }
+            val atTop by remember(isExpanded) {
+                derivedStateOf { !listState.canScrollBackward && (!isExpanded || !chartState.canScrollBackward) }
+            }
+            LaunchedEffect(uiState.showKeyboard, atTop) {
+                if (!atTop) inputFocus.dismiss()
+                val enabled = uiState.showKeyboard ?: return@LaunchedEffect
+                if (launchPending) {
+                    launchPending = false
+                    if (enabled && atTop && !showSettingsSheet && !showCategoriesSheet) {
+                        focusRequester.requestFocus()
+                        keyboardController?.show()
                     }
                 }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 680.dp)
-                        .align(Alignment.TopCenter),
-                ) {
-                    QuickLogInputCard(
-                        allowText = uiState.allowText,
-                        inputText = uiState.inputText,
-                        pendingTimestampMillis = uiState.pendingStartTimestampMillis,
-                        inputError = uiState.inputError,
-                        activeCategoryName = uiState.activeCategory?.name ?: "General",
-                        lastCategoryValue = uiState.lastCategoryValue,
-                        focusRequester = focusRequester,
-                        onInputChanged = viewModel::onInputChanged,
-                        onClearInput = {
-                            viewModel.clearInput()
-                            focusRequester.requestFocus()
-                        },
-                        onSubmit = handleSubmit,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            }
+            val gutter = if (isExpanded) 0.dp else 16.dp
+            fun LazyListScope.charts() {
+                item(key = "kpi_summary") {
+                    PeriodSummaryStrip(summary = uiState.analytics.summary)
+                }
+                item(key = "values_chart") {
+                    ValuesLineChartCard(
+                        points = uiState.analytics.valueSeries,
+                        xTicks = uiState.analytics.valueAxisTicks,
+                        timeframe = uiState.timeframe,
+                        aggregation = uiState.aggregation,
+                        onAggregationChange = viewModel::selectAggregation,
                     )
+                }
+                item(key = "rate_chart") {
+                    RateOfChangeChartCard(
+                        points = uiState.analytics.rateSeries,
+                        xTicks = uiState.analytics.rateAxisTicks,
+                    )
+                }
+            }
 
+            Row(
+                modifier = Modifier.fillMaxSize().padding(if (isExpanded) 16.dp else 0.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                Column(Modifier.weight(if (isExpanded) 0.44f else 1f)) {
+                    CollapsingInput(visible = atTop) {
+                        QuickLogInputCard(
+                            allowText = uiState.allowText,
+                            inputText = uiState.inputText,
+                            pendingTimestampMillis = uiState.pendingStartTimestampMillis,
+                            inputError = uiState.inputError,
+                            activeCategoryName = uiState.activeCategory?.name ?: "General",
+                            lastCategoryValue = uiState.lastCategoryValue,
+                            focusRequester = focusRequester,
+                            onInputChanged = viewModel::onInputChanged,
+                            fieldModifier = inputFocus.field,
+                            onClearInput = viewModel::clearInput,
+                            onSubmit = handleSubmit,
+                            modifier = Modifier.padding(horizontal = gutter, vertical = 6.dp),
+                        )
+                    }
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                             .testTag("dashboard_lazy_list"),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = gutter, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         item(key = "category_strip") {
@@ -445,7 +400,7 @@ fun TapstampScreen(
                                 activeCategory = uiState.activeCategory,
                                 countsByCategory = uiState.categoryEntryCounts,
                                 onSelectCategory = viewModel::selectCategory,
-                                onOpenManager = { showCategoriesSheet = true },
+                                onOpenManager = { inputFocus.dismiss(); showCategoriesSheet = true },
                             )
                         }
                         item(key = "period_controls") {
@@ -458,24 +413,7 @@ fun TapstampScreen(
                                 onJumpCurrent = viewModel::jumpToCurrentPeriod,
                             )
                         }
-                        item(key = "kpi_summary") {
-                            PeriodSummaryStrip(summary = uiState.analytics.summary)
-                        }
-                        item(key = "values_chart") {
-                            ValuesLineChartCard(
-                                points = uiState.analytics.valueSeries,
-                                xTicks = uiState.analytics.valueAxisTicks,
-                                timeframe = uiState.timeframe,
-                                aggregation = uiState.aggregation,
-                                onAggregationChange = viewModel::selectAggregation,
-                            )
-                        }
-                        item(key = "rate_chart") {
-                            RateOfChangeChartCard(
-                                points = uiState.analytics.rateSeries,
-                                xTicks = uiState.analytics.rateAxisTicks,
-                            )
-                        }
+                        if (!isExpanded) charts()
                         item(key = "entries_header") {
                             EntriesSectionHeader(
                                 categoryName = uiState.activeCategory?.name,
@@ -496,6 +434,8 @@ fun TapstampScreen(
                                 LoggedEntryRowCard(
                                     item = enriched,
                                     timeframe = uiState.timeframe,
+                                    onInfo = { infoId = enriched.entry.id },
+                                    onEdit = { editingId = enriched.entry.id },
                                     onDelete = { handleDeleteEntry(enriched.entry) },
                                 )
                             }
@@ -505,7 +445,29 @@ fun TapstampScreen(
                         }
                     }
                 }
+                if (isExpanded) {
+                    LazyColumn(
+                        state = chartState,
+                        modifier = Modifier.weight(0.56f).fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                    ) { charts() }
+                }
             }
+        }
+    }
+
+    editingId?.let { id ->
+        uiState.allEntries.find { it.id == id }?.let { entry ->
+            EditEntrySheet(entry, uiState.allowText, onDismiss = { editingId = null }) { value, text, timestamp ->
+                viewModel.editEntry(id, value, text, timestamp)
+                editingId = null
+            }
+        }
+    }
+    infoId?.let { id ->
+        uiState.allEntries.find { it.id == id }?.let { entry ->
+            EntryInfoSheet(entry, onDismiss = { infoId = null })
         }
     }
 
@@ -550,6 +512,18 @@ fun TapstampScreen(
             SettingsSheetContent(
                 allowText = uiState.allowText,
                 onAllowTextChange = viewModel::setAllowText,
+                showKeyboard = uiState.showKeyboard ?: true,
+                onKeyboardChange = viewModel::setShowKeyboard,
+                recordLocation = uiState.recordLocation,
+                onLocationChange = { enable ->
+                    if (enable && !context.locationGranted()) {
+                        requestLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                    } else viewModel.setRecordLocation(enable)
+                },
+                onImport = {
+                    showSettingsSheet = false
+                    openImport()
+                },
                 allEntriesCount = uiState.allEntries.size,
                 activeCategoryName = uiState.activeCategory?.name ?: "General",
                 activeCategoryCount = uiState.categoryEntryCounts[uiState.activeCategory?.id] ?: 0,
@@ -581,7 +555,7 @@ fun TapstampScreen(
                 allCount = uiState.allEntries.size,
                 onExport = { format, currentOnly ->
                     showExportSheet = false
-                    pendingExport = PendingExportRequest(format, currentOnly)
+                    exportPeriodOnly = currentOnly
                     val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
                     when (format) {
                         ExportFormat.CSV -> createCsvLauncher.launch("tapstamp_$stamp.csv")
@@ -678,18 +652,13 @@ private fun QuickLogInputCard(
     activeCategoryName: String,
     lastCategoryValue: Double?,
     focusRequester: FocusRequester,
+    fieldModifier: Modifier,
     onInputChanged: (String) -> Unit,
     onClearInput: () -> Unit,
     onSubmit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val lockedFormatter = remember { SimpleDateFormat("HH:mm:ss.S", Locale.getDefault()) }
-    val keyboardController = LocalSoftwareKeyboardController.current
-
-    LaunchedEffect(focusRequester) {
-        focusRequester.requestFocus()
-        keyboardController?.show()
-    }
 
     ElevatedCard(
         modifier = modifier
@@ -717,6 +686,7 @@ private fun QuickLogInputCard(
                     onValueChange = onInputChanged,
                     modifier = Modifier
                         .weight(1f)
+                        .then(fieldModifier)
                         .focusRequester(focusRequester)
                         .onPreviewKeyEvent { event ->
                             val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
@@ -1229,10 +1199,12 @@ private fun EmptyEntriesCard(hasAnyData: Boolean) {
 private fun LoggedEntryRowCard(
     item: EnrichedLogEntry,
     timeframe: Timeframe,
+    onInfo: () -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val chartColors = LocalPulseChartColors.current
-    val timePattern = if (timeframe == Timeframe.DAY) "HH:mm:ss.S" else "MMM d · HH:mm:ss"
+    val timePattern = if (timeframe == Timeframe.DAY) "HH:mm:ss.SSS" else "MMM d · HH:mm:ss"
     val timeLabel = remember(item.entry.startTimestampMillis, timeframe) {
         SimpleDateFormat(timePattern, Locale.getDefault()).format(Date(item.entry.startTimestampMillis))
     }
@@ -1255,65 +1227,51 @@ private fun LoggedEntryRowCard(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(rateColor),
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+        Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Box(Modifier.size(9.dp).clip(CircleShape).background(rateColor))
+                Text(
+                    text = item.entry.text ?: NumberFormatter.formatValue(requireNotNull(item.entry.value)),
+                    modifier = Modifier.weight(1f),
+                    style = if (item.entry.text != null) MaterialTheme.typography.bodyLarge else NumericReadoutStyle.copy(
+                        fontSize = MaterialTheme.typography.titleMedium.fontSize,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = rateColor.copy(alpha = 0.14f),
+                    modifier = Modifier.widthIn(max = 156.dp),
                 ) {
                     Text(
-                        text = item.entry.text ?: NumberFormatter.formatValue(requireNotNull(item.entry.value)),
-                        modifier = Modifier.weight(1f, fill = false),
-                        style = if (item.entry.text != null) MaterialTheme.typography.bodyLarge else NumericReadoutStyle.copy(
-                            fontSize = MaterialTheme.typography.titleMedium.fontSize,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = rateText,
+                        style = NumericCaptionStyle.copy(color = rateColor, fontWeight = FontWeight.Medium),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = rateColor.copy(alpha = 0.14f),
-                    ) {
-                        Text(
-                            text = rateText,
-                            style = NumericCaptionStyle.copy(color = rateColor, fontWeight = FontWeight.Medium),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                 }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Start $timeLabel",
+                    text = timeLabel,
+                    modifier = Modifier.weight(1f),
                     style = NumericCaptionStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.testTag("delete_entry_${item.entry.id}"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = stringResource(R.string.action_delete_entry),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                IconButton(onClick = onInfo, modifier = Modifier.testTag("info_entry_${item.entry.id}")) {
+                    Icon(Icons.Rounded.Info, stringResource(R.string.entry_info), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onEdit, modifier = Modifier.testTag("edit_entry_${item.entry.id}")) {
+                    Icon(Icons.Rounded.Edit, stringResource(R.string.edit_entry), tint = MaterialTheme.colorScheme.primary)
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.testTag("delete_entry_${item.entry.id}")) {
+                    Icon(Icons.Rounded.DeleteOutline, stringResource(R.string.action_delete_entry), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
@@ -1328,6 +1286,7 @@ private fun CategoriesManagementSheetContent(
     onSelectCategory: (CategoryEntity) -> Unit,
     onRequestDeleteCategory: (CategoryEntity) -> Unit,
 ) {
+    val focus = rememberInputFocus()
     var draftName by remember { mutableStateOf("") }
     var nameError by remember { mutableStateOf(false) }
 
@@ -1342,7 +1301,7 @@ private fun CategoriesManagementSheetContent(
     }
 
     Column(
-        modifier = Modifier
+        modifier = focus.container
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 8.dp)
@@ -1373,6 +1332,7 @@ private fun CategoriesManagementSheetContent(
                 keyboardActions = KeyboardActions(onDone = { tryCreate() }),
                 modifier = Modifier
                     .weight(1f)
+                    .then(focus.field)
                     .testTag("new_category_name_input"),
                 shape = RoundedCornerShape(14.dp),
             )
@@ -1471,6 +1431,11 @@ private fun CategoriesManagementSheetContent(
 private fun SettingsSheetContent(
     allowText: Boolean,
     onAllowTextChange: (Boolean) -> Unit,
+    showKeyboard: Boolean,
+    onKeyboardChange: (Boolean) -> Unit,
+    recordLocation: Boolean,
+    onLocationChange: (Boolean) -> Unit,
+    onImport: () -> Unit,
     allEntriesCount: Int,
     activeCategoryName: String,
     activeCategoryCount: Int,
@@ -1491,36 +1456,33 @@ private fun SettingsSheetContent(
             style = MaterialTheme.typography.titleLarge,
         )
 
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_allow_text")
-                    .toggleable(value = allowText, role = Role.Switch, onValueChange = onAllowTextChange)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.allow_text), style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        stringResource(R.string.allow_text_description),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = allowText, onCheckedChange = null)
-            }
-        }
+        SettingsSwitch(
+            "settings_allow_text", stringResource(R.string.allow_text),
+            stringResource(R.string.allow_text_description), allowText, onAllowTextChange,
+        )
+        SettingsSwitch(
+            "settings_keyboard", stringResource(R.string.keyboard_launch),
+            stringResource(R.string.keyboard_launch_description), showKeyboard, onKeyboardChange,
+        )
+        SettingsSwitch(
+            "settings_location", stringResource(R.string.record_location),
+            stringResource(R.string.record_location_description), recordLocation, onLocationChange,
+        )
+        SettingsActionCard(
+            icon = Icons.Rounded.Upload,
+            title = stringResource(R.string.action_import),
+            subtitle = stringResource(R.string.import_description),
+            enabled = true,
+            destructive = false,
+            onClick = onImport,
+            modifier = Modifier.testTag("settings_import_button"),
+        )
 
         SettingsActionCard(
             icon = Icons.Rounded.Download,
             title = stringResource(R.string.action_export_menu),
             subtitle = if (allEntriesCount > 0) {
-                "Save CSV or JSON ($allEntriesCount entries)"
+                if (allEntriesCount == 1) "Save CSV or JSON (1 entry)" else "Save CSV or JSON ($allEntriesCount entries)"
             } else {
                 "Log entries first to export"
             },
@@ -1533,7 +1495,7 @@ private fun SettingsSheetContent(
         SettingsActionCard(
             icon = Icons.Rounded.CleaningServices,
             title = stringResource(R.string.action_clear_category),
-            subtitle = "Wipe entries in a category without deleting it ($activeCategoryName: $activeCategoryCount)",
+            subtitle = "Clear entries but keep the category ($activeCategoryName · $activeCategoryCount)",
             enabled = allEntriesCount > 0,
             destructive = true,
             onClick = onOpenClearCategory,
@@ -1543,7 +1505,7 @@ private fun SettingsSheetContent(
         SettingsActionCard(
             icon = Icons.Rounded.DeleteSweep,
             title = stringResource(R.string.action_clear_all),
-            subtitle = "Wipe all $allEntriesCount logged entries across all categories",
+            subtitle = "Remove every entry across all categories",
             enabled = allEntriesCount > 0,
             destructive = true,
             onClick = onOpenClearAll,
@@ -1551,6 +1513,40 @@ private fun SettingsSheetContent(
         )
 
         Spacer(modifier = Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun SettingsSwitch(
+    tag: String,
+    title: String,
+    description: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(tag)
+                .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = checked, onCheckedChange = null)
+        }
     }
 }
 
@@ -1678,6 +1674,7 @@ private fun ExportBottomSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 8.dp)
             .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1685,6 +1682,11 @@ private fun ExportBottomSheetContent(
         Text(
             text = stringResource(R.string.action_export_menu),
             style = MaterialTheme.typography.titleLarge,
+        )
+        Text(
+            text = stringResource(R.string.export_privacy),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
             text = "Current category ($categoryName · $periodLabel): $periodCount entries",
@@ -1751,7 +1753,7 @@ private fun ExportBottomSheetContent(
 
 private fun writeTextToUri(context: Context, uri: Uri, content: String): Boolean {
     return runCatching {
-        context.contentResolver.openOutputStream(uri)?.use { stream ->
+        context.contentResolver.openOutputStream(uri, "wt")?.use { stream ->
             stream.write(content.toByteArray(Charsets.UTF_8))
             stream.flush()
         } ?: error("Null output stream")

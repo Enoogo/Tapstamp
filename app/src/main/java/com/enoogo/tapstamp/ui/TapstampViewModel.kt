@@ -5,24 +5,32 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.enoogo.tapstamp.data.ActiveCategoryStore
 import com.enoogo.tapstamp.data.CategoryEntity
+import com.enoogo.tapstamp.data.EntryLocator
 import com.enoogo.tapstamp.data.LogEntryEntity
 import com.enoogo.tapstamp.data.LogEntryRepository
 import com.enoogo.tapstamp.domain.BucketAggregation
 import com.enoogo.tapstamp.domain.ExportSerializer
+import com.enoogo.tapstamp.domain.ImportRow
 import com.enoogo.tapstamp.domain.LogAnalyticsEngine
 import com.enoogo.tapstamp.domain.NumberInputParser
 import com.enoogo.tapstamp.domain.PeriodAnalytics
 import com.enoogo.tapstamp.domain.TimePeriodHelper
 import com.enoogo.tapstamp.domain.Timeframe
+import java.util.TimeZone
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.TimeZone
 
 data class TapstampUiState(
+    val showKeyboard: Boolean? = null,
+    val recordLocation: Boolean = false,
     val allowText: Boolean = false,
     val inputText: String = "",
     val pendingStartTimestampMillis: Long? = null,
@@ -60,7 +68,12 @@ class TapstampViewModel(
     private val activeCategoryStore: ActiveCategoryStore,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val timeZone: TimeZone = TimeZone.getDefault(),
+    private val locator: EntryLocator? = null,
 ) : ViewModel() {
+
+    private val pendingLocations = mutableSetOf<Job>()
+    private val locationMisses = Channel<Unit>(Channel.CONFLATED)
+    val locationUnavailable = locationMisses.receiveAsFlow()
 
     private val inputDraft = MutableStateFlow(InputDraftState())
     private val controls = MutableStateFlow(
@@ -113,18 +126,63 @@ class TapstampViewModel(
         )
     }
 
-    val uiState = combine(dashboard, inputDraft, activeCategoryStore.allowText) { data, draft, allowText ->
+    val uiState = combine(
+        dashboard, inputDraft, activeCategoryStore.allowText,
+        activeCategoryStore.showKeyboard, activeCategoryStore.recordLocation,
+    ) { data, draft, allowText, keyboard, location ->
         data.copy(
             inputText = draft.inputText,
             pendingStartTimestampMillis = draft.pendingStartTimestampMillis,
             inputError = draft.inputError,
             allowText = allowText,
+            showKeyboard = keyboard,
+            recordLocation = location,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = TapstampUiState(anchorMillis = clockMillis()),
     )
+
+    fun setShowKeyboard(enabled: Boolean) {
+        viewModelScope.launch { activeCategoryStore.setShowKeyboard(enabled) }
+    }
+
+    fun setRecordLocation(enabled: Boolean) {
+        if (!enabled) cancelLocations()
+        viewModelScope.launch { activeCategoryStore.setRecordLocation(enabled) }
+    }
+
+    fun cancelLocations() {
+        pendingLocations.toList().forEach { it.cancel() }
+    }
+
+    private fun captureLocation(id: Long, created: Long) {
+        val job = viewModelScope.launch {
+            val point = try {
+                locator?.current()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: RuntimeException) {
+                null
+            }
+            if (point == null) locationMisses.trySend(Unit)
+            else repository.attachLocation(id, created, point)
+        }
+        pendingLocations.add(job)
+        job.invokeOnCompletion { pendingLocations.remove(job) }
+    }
+
+    suspend fun importRows(rows: List<ImportRow>): Int {
+        lastDeletedEntry = null
+        return repository.merge(rows)
+    }
+
+    fun editEntry(id: Long, value: Double?, text: String?, timestamp: Long) {
+        viewModelScope.launch {
+            repository.edit(id, value, text, timestamp, clockMillis())
+        }
+    }
 
     fun setAllowText(enabled: Boolean) {
         viewModelScope.launch { activeCategoryStore.setAllowText(enabled) }
@@ -187,14 +245,15 @@ class TapstampViewModel(
             } else {
                 activeCategoryId
             }
-            repository.insert(
-                LogEntryEntity(
-                    value = number,
-                    text = text,
-                    startTimestampMillis = capturedTimestamp,
-                    categoryId = ensuredCategoryId,
-                ),
+            val entry = LogEntryEntity(
+                value = number,
+                text = text,
+                startTimestampMillis = capturedTimestamp,
+                createdAtMillis = clockMillis(),
+                categoryId = ensuredCategoryId,
             )
+            val id = repository.insert(entry)
+            if (state.recordLocation && uiState.value.recordLocation) captureLocation(id, entry.createdAtMillis)
         }
         return true
     }
@@ -222,6 +281,7 @@ class TapstampViewModel(
         if (currentCategories.size <= 1) return false
         val remaining = currentCategories.filterNot { it.id == categoryId }
         val wasActive = uiState.value.activeCategory?.id == categoryId
+        if (lastDeletedEntry?.categoryId == categoryId) lastDeletedEntry = null
         viewModelScope.launch {
             repository.deleteCategory(categoryId)
             if (wasActive) {
@@ -295,7 +355,7 @@ class TapstampViewModel(
             state.allEntries
         }
         val namesById = state.categories.associate { it.id to it.name }
-        return ExportSerializer.toCsv(source, namesById, timeZone)
+        return ExportSerializer.toCsv(source, namesById, timeZone, state.categories.associate { it.id to it.createdAtMillis })
     }
 
     fun buildJsonExport(currentPeriodOnly: Boolean): String {
@@ -312,18 +372,22 @@ class TapstampViewModel(
             "all"
         }
         val namesById = state.categories.associate { it.id to it.name }
-        return ExportSerializer.toJson(source, scopeLabel = scope, categoryNamesById = namesById, timeZone = timeZone)
+        return ExportSerializer.toJson(
+            source, scope, namesById, timeZone, state.categories.associate { it.id to it.createdAtMillis },
+        )
     }
 
     class Factory(
         private val repository: LogEntryRepository,
         private val activeCategoryStore: ActiveCategoryStore,
+        private val locator: EntryLocator,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return TapstampViewModel(
                 repository = repository,
                 activeCategoryStore = activeCategoryStore,
+                locator = locator,
             ) as T
         }
     }

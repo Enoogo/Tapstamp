@@ -11,6 +11,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 interface ActiveCategoryStore {
+    val showKeyboard: Flow<Boolean>
+    suspend fun setShowKeyboard(enabled: Boolean)
+    val recordLocation: Flow<Boolean>
+    suspend fun setRecordLocation(enabled: Boolean)
+
     val allowText: Flow<Boolean>
     suspend fun setAllowText(enabled: Boolean)
 
@@ -25,6 +30,19 @@ private val Context.activeCategoryDataStore: DataStore<Preferences> by preferenc
 class DataStoreActiveCategoryStore(
     private val context: Context,
 ) : ActiveCategoryStore {
+    private val keyboardKey = booleanPreferencesKey("keyboard_on_launch")
+    private val locationKey = booleanPreferencesKey("record_location")
+    override val showKeyboard = context.activeCategoryDataStore.data.map { it[keyboardKey] ?: true }
+    override val recordLocation = context.activeCategoryDataStore.data.map { it[locationKey] ?: false }
+
+    override suspend fun setShowKeyboard(enabled: Boolean) {
+        context.activeCategoryDataStore.edit { it[keyboardKey] = enabled }
+    }
+
+    override suspend fun setRecordLocation(enabled: Boolean) {
+        context.activeCategoryDataStore.edit { it[locationKey] = enabled }
+    }
+
     private val allowTextKey = booleanPreferencesKey("allow_text")
     override val allowText = context.activeCategoryDataStore.data.map { it[allowTextKey] ?: false }
 

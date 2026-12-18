@@ -49,13 +49,14 @@ object ExportSerializer {
         entries: List<LogEntryEntity>,
         categoryNamesById: Map<Long, String> = emptyMap(),
         timeZone: TimeZone = TimeZone.getDefault(),
+        categoryCreated: Map<Long, Long> = emptyMap(),
     ): String {
         val enriched = enrichByCategory(entries)
         val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).apply {
             this.timeZone = timeZone
         }
         val sb = StringBuilder()
-        sb.appendLine("id,category_id,category_name,value,start_timestamp_iso,start_timestamp_epoch_ms,delta_value,elapsed_minutes,rate_per_minute,rate_status,text")
+        sb.appendLine("id,category_id,category_name,value,start_timestamp_iso,start_timestamp_epoch_ms,delta_value,elapsed_minutes,rate_per_minute,rate_status,text,created_at_ms,latitude,longitude,accuracy_meters,history,category_created_at_ms")
         enriched.forEach { item ->
             val iso = isoFormat.format(Date(item.entry.startTimestampMillis))
             val catName = categoryNamesById[item.entry.categoryId] ?: "General"
@@ -80,6 +81,12 @@ object ExportSerializer {
                     rateStr,
                     statusStr,
                     escapeCsv(item.entry.text.orEmpty()),
+                    item.entry.createdAtMillis.toString(),
+                    item.entry.latitude?.toString().orEmpty(),
+                    item.entry.longitude?.toString().orEmpty(),
+                    item.entry.accuracyMeters?.toString().orEmpty(),
+                    escapeCsv(HistoryCodec.encode(item.entry.history)),
+                    categoryCreated[item.entry.categoryId]?.toString().orEmpty(),
                 ).joinToString(","),
             )
         }
@@ -91,6 +98,7 @@ object ExportSerializer {
         scopeLabel: String,
         categoryNamesById: Map<Long, String> = emptyMap(),
         timeZone: TimeZone = TimeZone.getDefault(),
+        categoryCreated: Map<Long, Long> = emptyMap(),
     ): String {
         val enriched = enrichByCategory(entries)
         val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).apply {
@@ -122,6 +130,12 @@ object ExportSerializer {
             sb.appendLine("      \"text\": ${item.entry.text?.let(::jsonString) ?: "null"},")
             sb.appendLine("      \"startTimestampIso\": ${jsonString(iso)},")
             sb.appendLine("      \"startTimestampEpochMs\": ${item.entry.startTimestampMillis},")
+            sb.appendLine("      \"createdAtMillis\": ${item.entry.createdAtMillis},")
+            sb.appendLine("      \"categoryCreatedAtMillis\": ${categoryCreated[item.entry.categoryId]},")
+            sb.appendLine("      \"latitude\": ${item.entry.latitude},")
+            sb.appendLine("      \"longitude\": ${item.entry.longitude},")
+            sb.appendLine("      \"accuracyMeters\": ${item.entry.accuracyMeters},")
+            sb.appendLine("      \"history\": ${HistoryCodec.encode(item.entry.history)},")
             sb.appendLine("      \"deltaValue\": $deltaJson,")
             sb.appendLine("      \"elapsedMinutes\": $elapsedJson,")
             sb.appendLine("      \"ratePerMinute\": $rateJson,")
@@ -143,7 +157,7 @@ object ExportSerializer {
         }
     }
 
-    private fun jsonString(raw: String): String {
+    internal fun jsonString(raw: String): String {
         val escaped = buildString(raw.length + 4) {
             raw.forEach { ch ->
                 when (ch) {

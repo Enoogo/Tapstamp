@@ -4,12 +4,15 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.enoogo.tapstamp.domain.HistoryCodec
 
+@TypeConverters(HistoryCodec::class)
 @Database(
     entities = [CategoryEntity::class, LogEntryEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class TapstampDatabase : RoomDatabase() {
@@ -85,6 +88,15 @@ abstract class TapstampDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE log_entries ADD COLUMN history TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE log_entries ADD COLUMN latitude REAL")
+                db.execSQL("ALTER TABLE log_entries ADD COLUMN longitude REAL")
+                db.execSQL("ALTER TABLE log_entries ADD COLUMN accuracyMeters REAL")
+            }
+        }
+
         private val seedCallback = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 super.onCreate(db)
@@ -101,7 +113,7 @@ abstract class TapstampDatabase : RoomDatabase() {
                     TapstampDatabase::class.java,
                     "tapstamp_database",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .addCallback(seedCallback)
                     .build()
                     .also { instance = it }

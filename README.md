@@ -1,17 +1,37 @@
 # Tapstamp
 
-Tapstamp 是一款离线 Android 记录工具。开始输入时就锁定时间，按回车或发送按钮保存。可以按类别、日、周、月、年查看数据，也可以导出 CSV 或 JSON。
+Tapstamp 是一款离线 Android 记录工具。开始输入时就锁定时间，按回车或发送按钮保存。可以按类别、日、周、月、年查看数据，也可以用 CSV 或 JSON 备份和恢复记录。
 
 [下载签名 APK](https://github.com/Enoogo/Tapstamp/releases/latest) · Android 7.0 及以上 · `com.enoogo.tapstamp`
+
+## Tapstamp 1.2.0
+
+在 **Logged Entries** 中，每条记录右侧从左到右是信息、编辑和删除。点铅笔可以修改数字、文字、日期与本地时间，支持毫秒。保存后，图表和统计会按新时间重新计算。跨日修改后，请到新的日期查看记录。
+
+点信息按钮可查看当前内容、记录时间、创建时间和已保存的位置。编辑历史按修改时间倒序显示，每次列出修改前的内容及时间戳。删除记录也会删除它的编辑历史，可在底部提示中点 **Undo** 撤销。
+
+<p>
+  <img src="docs/settings.png" width="32%" alt="设置中的启动键盘、定位和导入开关及操作">
+  <img src="docs/entries.png" width="32%" alt="每条记录右侧的信息、编辑和删除按钮">
+  <img src="docs/history.png" width="32%" alt="信息页展示数值和时间戳修改前后的差异">
+</p>
+
+### 键盘与定位
+
+- **Settings → Show keyboard on launch** 默认开启。启动时自动展开键盘一次。点击输入框外部会收起键盘，向上滑动浏览下方内容时输入区也会收起。滚回顶部可继续编辑草稿，键盘保持收起。
+- **Settings → Record location** 默认关闭。开启并授权后，每次提交记录时尝试获取一次前台位置，支持大致或精确位置。定位不可用时仍会保存记录。修改记录不会重新定位，关闭开关会停止获取新位置，已保存的位置仍保留在原记录中。
+
+### 导入与导出
+
+1. 进入 **Settings → Export Data**，选择当前类别和时段，或导出所有类别的记录。两种格式均包含数值或原文、毫秒时间戳、创建时间、类别、编辑历史和已保存的坐标及精度。文件为明文，请妥善保管。
+2. 在 **Settings → Import Data** 选择 Tapstamp 导出的 CSV 或 JSON，确认记录数后点 **Import**。会合并同名类别，保留不同的本地记录，编号冲突时分配新编号，重复导入同一文件不会反复增加相同记录。解析失败时不会写入部分记录。
+3. 导入后，按原类别和原日期查看。变化率等统计值从记录重新计算。导出范围是记录及其所属类别，不包含空类别和应用设置。
+
+兼容 Tapstamp 1.1.0 的导出文件。旧文件未单独保存创建时间，导入时会用记录时间补齐。直接覆盖安装升级会保留数据库中已有的创建时间。
 
 ## 在折线图中记录文字
 
 点击右上角的齿轮，在 **Settings → Allow text input** 打开文字输入。开关默认关闭，重启后保留选项。启用后，输入 `12.5` 会保存为数字，输入 `休息 5 分钟` 会保存为一条文字记录。留空按回车会重复当前类别最近一次记录的数字。
-
-<p>
-  <img src="docs/settings.png" width="32%" alt="设置页中的文字输入开关">
-  <img src="docs/chart.png" width="32%" alt="长文字在对应时间点缩略显示，折线与填色在这里断开">
-</p>
 
 文字保留时间戳，纵轴值为空。数值图和变化率图在这里断开，后续的第一个数字成为新的变化率基准。周、月、年视图也会分别汇总文字前后的数字。记录总数包含文字，平均值只统计数字。
 
@@ -19,7 +39,7 @@ Tapstamp 是一款离线 Android 记录工具。开始输入时就锁定时间�
 
 ## 从旧版安装
 
-Tapstamp 1.1.0 基于 quicklog-1.0.0 开发。旧版 PulseLog 使用不同的 Android 包名，两款应用可并存，数据各自独立。旧版数据不会自动转入 Tapstamp，请在卸载旧版前先导出需要保留的记录。
+Tapstamp 1.2.0 可直接覆盖安装到使用相同签名的 1.1.0，无需卸载或手动搬迁数据。旧版 PulseLog 使用不同的 Android 包名，两款应用可并存，数据各自独立。旧版数据不会自动转入 Tapstamp，请在卸载旧版前先导出需要保留的记录。
 
 ## 构建与测试
 
@@ -36,3 +56,5 @@ Tapstamp 1.1.0 基于 quicklog-1.0.0 开发。旧版 PulseLog 使用不同的 An
 ## 许可
 
 项目代码使用 [MIT 许可证](LICENSE)。随应用分发的 JetBrains Mono 和 Plus Jakarta Sans 字体使用 [SIL Open Font License 1.1](app/src/main/res/raw/font_licenses.txt)。
+
+左上角使用 Google [Material Symbols Rounded · More Time](https://github.com/google/material-design-icons/blob/master/symbols/android/more_time/materialsymbolsrounded/more_time_24px.xml)，颜色由应用主题提供，采用 [Apache License 2.0](app/src/main/res/raw/material_symbols_license.txt)。

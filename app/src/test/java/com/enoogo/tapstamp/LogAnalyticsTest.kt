@@ -2,6 +2,8 @@ package com.enoogo.tapstamp
 
 import com.enoogo.tapstamp.data.ActiveCategoryStore
 import com.enoogo.tapstamp.data.CategoryEntity
+import com.enoogo.tapstamp.data.EntryLocation
+import com.enoogo.tapstamp.domain.ImportRow
 import com.enoogo.tapstamp.data.LogEntryEntity
 import com.enoogo.tapstamp.data.LogEntryRepository
 import com.enoogo.tapstamp.domain.BucketAggregation
@@ -49,6 +51,12 @@ private class FakeLogEntryRepository : LogEntryRepository {
         return saved.id
     }
 
+    override suspend fun edit(id: Long, value: Double?, text: String?, timestamp: Long, editedAt: Long) =
+        error("Test against Room")
+    override suspend fun attachLocation(id: Long, created: Long, point: EntryLocation) =
+        error("Test against Room")
+    override suspend fun merge(rows: List<ImportRow>): Int = error("Test against Room")
+
     override suspend fun deleteById(id: Long) {
         items.value = items.value.filterNot { it.id == id }
     }
@@ -81,6 +89,11 @@ private class FakeLogEntryRepository : LogEntryRepository {
 }
 
 private class FakeActiveCategoryStore(initialId: Long? = null) : ActiveCategoryStore {
+    override val showKeyboard = MutableStateFlow(true)
+    override val recordLocation = MutableStateFlow(false)
+    override suspend fun setShowKeyboard(enabled: Boolean) { showKeyboard.value = enabled }
+    override suspend fun setRecordLocation(enabled: Boolean) { recordLocation.value = enabled }
+
     override val allowText = MutableStateFlow(false)
     override suspend fun setAllowText(enabled: Boolean) {
         allowText.value = enabled
