@@ -4,21 +4,45 @@ Tapstamp 是一款离线 Android 记录工具。开始输入时就锁定时间�
 
 [下载签名 APK](https://github.com/Enoogo/Tapstamp/releases/latest) · Android 7.0 及以上 · `com.enoogo.tapstamp`
 
-## Tapstamp 1.2.0
+## Tapstamp 1.3.0
+
+首页的输入卡片随列表滚动，回到顶部仍可继续未提交的草稿。开始输入时仍会锁定时间。点击左上角的应用图标可查看关于页和项目链接，点击图表标题右侧的信息按钮可查看当前图表的说明。
+
+<p>
+  <img src="docs/chart.png" width="32%" alt="首页和图表信息按钮">
+  <img src="docs/categories.png" width="32%" alt="分类管理中的搜索、拖动、重命名和删除">
+  <img src="docs/about.png" width="32%" alt="Tapstamp 关于页">
+</p>
+
+### 键盘与数字
+
+- 在 **Settings → Entry keyboard** 选择 **Number** 或 **Standard**。启动时是否自动弹出键盘由 **Show keyboard on launch** 控制。输入文字仍需打开 **Allow text input**。首次选择键盘布局前，应用会沿用旧版按文字输入开关选择键盘的方式。
+- 开启 **Focus new category** 后，进入分类管理会自动聚焦新建名称框并弹出普通键盘。此项默认关闭。
+- 点击 **Mean** 或 **Net /min** 等统计卡片，可查看并长按复制完整十进制数值。卡片会按宽度缩小字号，单位已标在标题里。
+- **Scientific notation** 默认开启。数字过大、过小或卡片空间不足时，可用科学计数法缩短显示。关闭后，图表、记录详情、历史和编辑框也使用普通十进制。**Wrap long numbers** 默认关闭，开启后允许长数字换行，关闭时单行无法容纳的数值会显示省略号。编辑框始终保留完整值，可以滚动查看。
+- **Thousands separators** 默认开启。关闭后，数字不再按每三位插入逗号。这些选项只改变显示，记录仍按双精度浮点数保存，CSV 和 JSON 的数字格式保持兼容。
+
+### 分类管理
+
+点击分类栏最右侧的调节按钮。输入名称即可新建，右上角的放大镜可以搜索全部分类。长按左侧手柄并拖动可排序，筛选时只调整匹配项的位置。点击铅笔可重命名，原有记录和编辑历史会跟随分类保留。
+
+**分类管理右上角齿轮 → Confirm deletion** 默认开启，删除空分类也会询问。关闭后，点击垃圾桶将立即删除该分类及其中所有记录。最后一个分类不能删除。
+
+## 记录和编辑历史
 
 在 **Logged Entries** 中，每条记录右侧从左到右是信息、编辑和删除。点铅笔可以修改数字、文字、日期与本地时间，支持毫秒。保存后，图表和统计会按新时间重新计算。跨日修改后，请到新的日期查看记录。
 
 点信息按钮可查看当前内容、记录时间、创建时间和已保存的位置。编辑历史按修改时间倒序显示，每次列出修改前的内容及时间戳。删除记录也会删除它的编辑历史，可在底部提示中点 **Undo** 撤销。
 
 <p>
-  <img src="docs/settings.png" width="32%" alt="设置中的启动键盘、定位和导入开关及操作">
+  <img src="docs/settings.png" width="32%" alt="设置中的键盘、定位和数字显示选项">
   <img src="docs/entries.png" width="32%" alt="每条记录右侧的信息、编辑和删除按钮">
   <img src="docs/history.png" width="32%" alt="信息页展示数值和时间戳修改前后的差异">
 </p>
 
 ### 键盘与定位
 
-- **Settings → Show keyboard on launch** 默认开启。启动时自动展开键盘一次。点击输入框外部会收起键盘，向上滑动浏览下方内容时输入区也会收起。滚回顶部可继续编辑草稿，键盘保持收起。
+- **Settings → Show keyboard on launch** 默认开启。启动时自动展开键盘一次。点击输入框外部会收起键盘，向上滑动浏览下方内容时输入区随页面滚动。滚回顶部可继续编辑草稿，键盘保持收起。
 - **Settings → Record location** 默认关闭。开启并授权后，每次提交记录时尝试获取一次前台位置，支持大致或精确位置。定位不可用时仍会保存记录。修改记录不会重新定位，关闭开关会停止获取新位置，已保存的位置仍保留在原记录中。
 
 ### 导入与导出
@@ -39,7 +63,7 @@ Tapstamp 是一款离线 Android 记录工具。开始输入时就锁定时间�
 
 ## 从旧版安装
 
-Tapstamp 1.2.0 可直接覆盖安装到使用相同签名的 1.1.0，无需卸载或手动搬迁数据。旧版 PulseLog 使用不同的 Android 包名，两款应用可并存，数据各自独立。旧版数据不会自动转入 Tapstamp，请在卸载旧版前先导出需要保留的记录。
+Tapstamp 1.3.0 可直接覆盖安装到使用相同签名的 1.1.0 或 1.2.0，无需卸载或手动搬迁数据。旧版 PulseLog 使用不同的 Android 包名，两款应用可并存，数据各自独立。旧版数据不会自动转入 Tapstamp，请在卸载旧版前先导出需要保留的记录。
 
 ## 构建与测试
 
@@ -57,4 +81,4 @@ Tapstamp 1.2.0 可直接覆盖安装到使用相同签名的 1.1.0，无需卸�
 
 项目代码使用 [MIT 许可证](LICENSE)。随应用分发的 JetBrains Mono 和 Plus Jakarta Sans 字体使用 [SIL Open Font License 1.1](app/src/main/res/raw/font_licenses.txt)。
 
-左上角使用 Google [Material Symbols Rounded · More Time](https://github.com/google/material-design-icons/blob/master/symbols/android/more_time/materialsymbolsrounded/more_time_24px.xml)，颜色由应用主题提供，采用 [Apache License 2.0](app/src/main/res/raw/material_symbols_license.txt)。
+图表说明和分类排序使用 Google Material Symbols Rounded 的 [Info](https://github.com/google/material-design-icons/blob/master/symbols/android/info/materialsymbolsrounded/info_24px.xml) 和 [Drag Handle](https://github.com/google/material-design-icons/blob/master/symbols/android/drag_handle/materialsymbolsrounded/drag_handle_24px.xml)。图标颜色由应用主题提供，采用 [Apache License 2.0](app/src/main/res/raw/material_symbols_license.txt)。

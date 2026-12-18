@@ -12,7 +12,7 @@ import com.enoogo.tapstamp.domain.HistoryCodec
 @TypeConverters(HistoryCodec::class)
 @Database(
     entities = [CategoryEntity::class, LogEntryEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class TapstampDatabase : RoomDatabase() {
@@ -97,6 +97,13 @@ abstract class TapstampDatabase : RoomDatabase() {
             }
         }
 
+        // Existing rows tie on rank and retain their original id order. New categories append.
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE categories ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 2147483647")
+            }
+        }
+
         private val seedCallback = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 super.onCreate(db)
@@ -113,7 +120,7 @@ abstract class TapstampDatabase : RoomDatabase() {
                     TapstampDatabase::class.java,
                     "tapstamp_database",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .addCallback(seedCallback)
                     .build()
                     .also { instance = it }

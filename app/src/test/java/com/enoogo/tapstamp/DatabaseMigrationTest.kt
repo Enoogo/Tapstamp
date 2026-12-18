@@ -3,7 +3,9 @@ package com.enoogo.tapstamp
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.enoogo.tapstamp.data.CategoryEntity
 import com.enoogo.tapstamp.data.LogEntryEntity
+import com.enoogo.tapstamp.data.RoomLogEntryRepository
 import com.enoogo.tapstamp.data.TapstampDatabase
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -35,7 +37,7 @@ class DatabaseMigrationTest {
             db.version = 2
         }
         val db = Room.databaseBuilder(context, TapstampDatabase::class.java, name)
-            .addMigrations(TapstampDatabase.MIGRATION_2_3, TapstampDatabase.MIGRATION_3_4).build()
+            .addMigrations(TapstampDatabase.MIGRATION_2_3, TapstampDatabase.MIGRATION_3_4, TapstampDatabase.MIGRATION_4_5).build()
         try {
             runBlocking {
                 val dao = db.logEntryDao()
@@ -45,7 +47,17 @@ class DatabaseMigrationTest {
                 assertEquals(LogEntryEntity(3, -7.5, 100, 105, 2), entries.first())
                 assertNull(entries.last().value)
                 assertEquals("暂停", entries.last().text)
-                db.categoryDao().deleteById(2)
+                val categories = db.categoryDao()
+                categories.deleteById(2)
+                assertEquals(2, dao.observeAllOrdered().first().size)
+                val other = categories.insert(CategoryEntity(name = "Other"))
+                val repository = RoomLogEntryRepository(db)
+                repository.renameCategory(2, "Renamed")
+                repository.reorderCategories(listOf(other, 2L))
+                repository.createCategory("Last")
+                assertEquals(listOf("Other", "Renamed", "Last"), categories.observeAll().first().map { it.name })
+                assertEquals(2L, dao.observeAllOrdered().first().first().categoryId)
+                categories.deleteById(2)
                 assertEquals(0, dao.observeAllOrdered().first().size)
             }
         } finally {

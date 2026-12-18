@@ -7,10 +7,32 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.enoogo.tapstamp.domain.NumberFormatter
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+enum class Option(keyName: String, val default: Boolean) {
+    NUMBER_KEYBOARD("number_keyboard", true),
+    CATEGORY_FOCUS("category_focus", false),
+    SCIENTIFIC("scientific", true),
+    WRAP("wrap_numbers", false),
+    GROUPING("group_thousands", true),
+    CONFIRM_DELETE("confirm_category_deletion", true);
+
+    val key = booleanPreferencesKey(keyName)
+}
+
+data class DisplayOptions(
+    val numberKeyboard: Boolean = true,
+    val categoryFocus: Boolean = false,
+    val confirmDelete: Boolean = true,
+    val numbers: NumberFormatter = NumberFormatter(),
+)
+
 interface ActiveCategoryStore {
+    val options: Flow<DisplayOptions>
+    suspend fun setOption(option: Option, value: Boolean)
+
     val showKeyboard: Flow<Boolean>
     suspend fun setShowKeyboard(enabled: Boolean)
     val recordLocation: Flow<Boolean>
@@ -48,6 +70,25 @@ class DataStoreActiveCategoryStore(
 
     override suspend fun setAllowText(enabled: Boolean) {
         context.activeCategoryDataStore.edit { it[allowTextKey] = enabled }
+    }
+
+    override val options = context.activeCategoryDataStore.data.map { prefs ->
+        fun read(option: Option) = prefs[option.key] ?: option.default
+        DisplayOptions(
+            // Follow the previous text-mode behaviour until the user chooses a layout.
+            numberKeyboard = prefs[Option.NUMBER_KEYBOARD.key] ?: (prefs[allowTextKey] != true),
+            categoryFocus = read(Option.CATEGORY_FOCUS),
+            confirmDelete = read(Option.CONFIRM_DELETE),
+            numbers = NumberFormatter(
+                scientific = read(Option.SCIENTIFIC),
+                wrap = read(Option.WRAP),
+                grouping = read(Option.GROUPING),
+            ),
+        )
+    }
+
+    override suspend fun setOption(option: Option, value: Boolean) {
+        context.activeCategoryDataStore.edit { it[option.key] = value }
     }
 
     private val key = longPreferencesKey("last_active_category_id")

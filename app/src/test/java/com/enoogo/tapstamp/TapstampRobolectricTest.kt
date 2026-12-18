@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
@@ -67,6 +68,62 @@ class TapstampRobolectricTest {
     }
 
     @Test
+    fun aboutChartHelpAndFullValuesOpenOnTap() {
+        waitForLaunchFocus()
+        composeRule.onNodeWithTag("about_button").performClick()
+        composeRule.onNodeWithText("time stamped log").assertIsDisplayed()
+        composeRule.onNodeWithTag("repository_link").assertIsDisplayed()
+        pressBack()
+        val input = composeRule.onNodeWithTag("numeric_entry_input")
+        input.performTextInput("1234567890123.75")
+        input.performImeAction()
+        composeRule.waitUntil(5000) {
+            composeRule.onAllNodesWithTag("values_line_canvas").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("metric_Mean").performClick()
+        composeRule.onNode(hasTestTag("metric_full") and hasText("1,234,567,890,123.75")).assertIsDisplayed()
+        composeRule.onNodeWithText("Close").performClick()
+        composeRule.onNodeWithText("Chronological readings").assertDoesNotExist()
+        composeRule.onNodeWithTag("values_info").performClick()
+        composeRule.onNodeWithText("Chronological readings").assertIsDisplayed()
+        composeRule.onNodeWithText("Close").performClick()
+        composeRule.onNodeWithTag("dashboard_lazy_list").performScrollToNode(hasTestTag("rate_info"))
+        composeRule.onNodeWithTag("rate_info").performClick()
+        composeRule.onNodeWithText("Δvalue / Δminutes", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun categoriesCanBeRenamedAndSearchedAndEmptyOnesRequireConfirmation() {
+        waitForLaunchFocus()
+        val manage = composeRule.onNodeWithTag("manage_categories_icon_button")
+        manage.performClick()
+        composeRule.onNodeWithTag("new_category_name_input").performTextInput("Steps")
+        composeRule.onNodeWithTag("create_category_button").performClick()
+        composeRule.waitUntil(5000) {
+            composeRule.onAllNodes(hasText("Steps · 0")).fetchSemanticsNodes().isNotEmpty()
+        }
+        val id = runBlocking {
+            TapstampDatabase.getInstance(ApplicationProvider.getApplicationContext())
+                .categoryDao().observeAll().first().single { it.name == "Steps" }.id
+        }
+        manage.performClick()
+        composeRule.onNodeWithTag("rename_$id").performClick()
+        composeRule.onNodeWithTag("rename_input").performTextReplacement("General")
+        composeRule.onNodeWithTag("rename_save").performClick()
+        composeRule.onNodeWithText("Enter a unique, non-empty category name").assertIsDisplayed()
+        composeRule.onNodeWithTag("rename_input").performTextReplacement("Walking")
+        composeRule.onNodeWithTag("rename_save").performClick()
+        composeRule.onNodeWithTag("category_search").performClick()
+        composeRule.onNodeWithTag("category_query").performTextInput("WAL")
+        composeRule.onNodeWithTag("manage_category_row_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("delete_category_$id").performClick()
+        composeRule.onNodeWithTag("confirm_delete_category_button").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.onNodeWithTag("category_settings").performClick()
+        composeRule.onNodeWithTag("confirm_deletion").assertIsOn()
+    }
+
+    @Test
     fun scrollingAndSettingsDoNotReopenTheKeyboardOrDiscardTheDraft() {
         val input = composeRule.onNodeWithTag("numeric_entry_input")
         waitForLaunchFocus()
@@ -82,8 +139,8 @@ class TapstampRobolectricTest {
         composeRule.onNodeWithText("123.5").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_button").performClick()
         composeRule.onNodeWithTag("settings_location").assertIsOff()
-        composeRule.onNodeWithTag("settings_import_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_keyboard").assertIsOn().performClick()
+        composeRule.onNodeWithTag("settings_import_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_keyboard").performScrollTo().assertIsOn().performClick()
         composeRule.waitUntil(5000) {
             composeRule.onAllNodes(hasTestTag("settings_keyboard") and isOn()).fetchSemanticsNodes().isEmpty()
         }
@@ -160,8 +217,8 @@ class TapstampRobolectricTest {
         input.assertIsDisplayed()
         input.assertIsFocused()
 
-        // Toolbar has New Category and Settings buttons
-        composeRule.onNodeWithTag("new_category_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_category_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("about_button").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_button").assertIsDisplayed()
 
         // Type first entry and submit via IME Done
@@ -183,8 +240,8 @@ class TapstampRobolectricTest {
         list.performScrollToNode(hasTestTag("rate_chart_card"))
         composeRule.onNodeWithTag("rate_line_canvas").assertExists()
 
-        // Create a new category via New Category button
-        composeRule.onNodeWithTag("new_category_button").performClick()
+        list.performScrollToIndex(0)
+        composeRule.onNodeWithTag("manage_categories_icon_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("new_category_name_input").performTextInput("Heart Rate")
         composeRule.onNodeWithTag("create_category_button").performClick()
@@ -197,9 +254,9 @@ class TapstampRobolectricTest {
         // Open Settings and verify Export Data, Clear Category Data, Clear All Logged Entries
         composeRule.onNodeWithTag("settings_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_export_data_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_clear_category_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_clear_all_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_export_data_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_clear_category_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_clear_all_button").performScrollTo().assertIsDisplayed()
 
         // Clear all logged entries via Settings
         composeRule.onNodeWithTag("settings_clear_all_button").performClick()

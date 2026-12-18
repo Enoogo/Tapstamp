@@ -5,9 +5,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.enoogo.tapstamp.data.ActiveCategoryStore
 import com.enoogo.tapstamp.data.CategoryEntity
+import com.enoogo.tapstamp.data.DisplayOptions
 import com.enoogo.tapstamp.data.EntryLocator
 import com.enoogo.tapstamp.data.LogEntryEntity
 import com.enoogo.tapstamp.data.LogEntryRepository
+import com.enoogo.tapstamp.data.Option
 import com.enoogo.tapstamp.domain.BucketAggregation
 import com.enoogo.tapstamp.domain.ExportSerializer
 import com.enoogo.tapstamp.domain.ImportRow
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class TapstampUiState(
+    val options: DisplayOptions = DisplayOptions(),
     val showKeyboard: Boolean? = null,
     val recordLocation: Boolean = false,
     val allowText: Boolean = false,
@@ -97,7 +100,8 @@ class TapstampViewModel(
         repository.categories,
         activeCategoryStore.activeCategoryId,
         controls,
-    ) { entries, categories, storedActiveId, ctrl ->
+        activeCategoryStore.options,
+    ) { entries, categories, storedActiveId, ctrl, options ->
         val activeCategory = categories.firstOrNull { it.id == storedActiveId } ?: categories.firstOrNull()
         val categoryEntries = if (activeCategory != null) {
             entries.filter { it.categoryId == activeCategory.id }
@@ -112,8 +116,10 @@ class TapstampViewModel(
             aggregation = ctrl.aggregation,
             nowMillis = clockMillis(),
             timeZone = timeZone,
+            numbers = options.numbers,
         )
         TapstampUiState(
+            options = options,
             timeframe = ctrl.timeframe,
             anchorMillis = ctrl.anchorMillis,
             aggregation = ctrl.aggregation,
@@ -143,6 +149,10 @@ class TapstampViewModel(
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = TapstampUiState(anchorMillis = clockMillis()),
     )
+
+    fun setOption(option: Option, value: Boolean) {
+        viewModelScope.launch { activeCategoryStore.setOption(option, value) }
+    }
 
     fun setShowKeyboard(enabled: Boolean) {
         viewModelScope.launch { activeCategoryStore.setShowKeyboard(enabled) }
@@ -274,6 +284,25 @@ class TapstampViewModel(
             activeCategoryStore.setActiveCategoryId(newId)
         }
         return true
+    }
+
+    fun renameCategory(id: Long, rawName: String): Boolean {
+        val name = rawName.trim()
+        val categories = uiState.value.categories
+        if (name.isEmpty() || categories.none { it.id == id } ||
+            categories.any { it.id != id && it.name.equals(name, ignoreCase = true) }
+        ) return false
+        viewModelScope.launch { repository.renameCategory(id, name) }
+        return true
+    }
+
+    fun reorderCategories(ids: List<Long>) {
+        val active = uiState.value.activeCategory ?: return
+        viewModelScope.launch {
+            // When the app first runs, the selection is implicit and follows the first row.
+            activeCategoryStore.setActiveCategoryId(active.id)
+            repository.reorderCategories(ids)
+        }
     }
 
     fun deleteCategory(categoryId: Long): Boolean {

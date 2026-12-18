@@ -8,13 +8,19 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CategoryDao {
-    @Query("SELECT * FROM categories ORDER BY id ASC")
+    @Query("SELECT * FROM categories ORDER BY sortOrder, id")
     fun observeAll(): Flow<List<CategoryEntity>>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(category: CategoryEntity): Long
 
-    @Query("DELETE FROM categories WHERE id = :id")
+    @Query("UPDATE categories SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("UPDATE categories SET sortOrder = :position WHERE id = :id")
+    suspend fun setOrder(id: Long, position: Int)
+
+    @Query("DELETE FROM categories WHERE id = :id AND (SELECT COUNT(*) FROM categories) > 1")
     suspend fun deleteById(id: Long)
 
     @Query("UPDATE categories SET createdAtMillis = :createdAt WHERE id = :id")

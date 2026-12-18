@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -41,12 +42,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
@@ -60,7 +59,6 @@ import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -94,6 +92,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -130,10 +129,11 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.enoogo.tapstamp.R
 import com.enoogo.tapstamp.data.CategoryEntity
+import com.enoogo.tapstamp.data.DisplayOptions
 import com.enoogo.tapstamp.data.LogEntryEntity
+import com.enoogo.tapstamp.data.Option
 import com.enoogo.tapstamp.data.locationGranted
 import com.enoogo.tapstamp.domain.EnrichedLogEntry
-import com.enoogo.tapstamp.domain.NumberFormatter
 import com.enoogo.tapstamp.domain.PeriodSummary
 import com.enoogo.tapstamp.domain.RateStatus
 import com.enoogo.tapstamp.domain.Timeframe
@@ -159,6 +159,14 @@ fun TapstampScreen(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalNumbers provides uiState.options.numbers) {
+        Dashboard(viewModel, uiState, modifier)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, modifier: Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -172,7 +180,8 @@ fun TapstampScreen(
     var launchPending by rememberSaveable { mutableStateOf(true) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var infoId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var showCategoriesSheet by remember { mutableStateOf(false) }
+    var showAbout by rememberSaveable { mutableStateOf(false) }
+    var showCategories by rememberSaveable { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
     var showClearAllDialog by remember { mutableStateOf(false) }
@@ -236,7 +245,7 @@ fun TapstampScreen(
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             val result = snackbarHostState.showSnackbar(
-                message = context.getString(R.string.entry_deleted_snackbar, entry.text?.take(40) ?: NumberFormatter.formatValue(requireNotNull(entry.value))),
+                message = context.getString(R.string.entry_deleted_snackbar, entry.text?.take(40) ?: uiState.options.numbers.formatValue(requireNotNull(entry.value))),
                 actionLabel = context.getString(R.string.action_undo),
                 duration = SnackbarDuration.Short,
             )
@@ -246,67 +255,87 @@ fun TapstampScreen(
         }
     }
 
+    if (showAbout) {
+        AboutScreen { showAbout = false }
+        return
+    }
+
+    if (showCategories) {
+        Surface(Modifier.fillMaxSize().testTag("categories_screen")) {
+            CategoryManager(
+                onBack = { showCategories = false },
+                autoFocus = uiState.options.categoryFocus,
+                confirmDelete = uiState.options.confirmDelete,
+                onConfirmDeleteChange = { viewModel.setOption(Option.CONFIRM_DELETE, it) },
+                onRename = viewModel::renameCategory,
+                onReorder = viewModel::reorderCategories,
+                categories = uiState.categories,
+                activeCategoryId = uiState.activeCategory?.id,
+                countsByCategory = uiState.categoryEntryCounts,
+                onCreateCategory = { name ->
+                    val created = viewModel.createCategory(name)
+                    if (created) {
+                        showCategories = false
+                    }
+                    created
+                },
+                onSelectCategory = { cat ->
+                    viewModel.selectCategory(cat.id)
+                    showCategories = false
+                },
+                onRequestDeleteCategory = { cat ->
+                    if (uiState.options.confirmDelete) categoryPendingDelete = cat
+                    else viewModel.deleteCategory(cat.id)
+                },
+            )
+        }
+        categoryPendingDelete?.let { cat ->
+            val entryCount = uiState.categoryEntryCounts[cat.id] ?: 0
+            AlertDialog(
+                onDismissRequest = { categoryPendingDelete = null },
+                title = { Text(stringResource(R.string.confirm_delete_category_title, cat.name)) },
+                text = { Text(stringResource(R.string.confirm_delete_category_body, entryCount)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            categoryPendingDelete = null
+                            viewModel.deleteCategory(cat.id)
+                        },
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                        modifier = Modifier.testTag("confirm_delete_category_button"),
+                    ) {
+                        Text(stringResource(R.string.confirm_delete_category_action))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { categoryPendingDelete = null }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                },
+            )
+        }
+        return
+    }
+
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .imePadding()
-            .then(inputFocus.container),
+        modifier = modifier.fillMaxSize().imePadding().then(inputFocus.container),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState, modifier = Modifier.navigationBarsPadding()) },
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                navigationIcon = {
+                    IconButton(
+                        onClick = { inputFocus.dismiss(); showAbout = true },
+                        modifier = Modifier.padding(start = 8.dp).testTag("about_button"),
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_more_time),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier
-                                    .padding(6.dp)
-                                    .size(24.dp),
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleLarge,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = stringResource(R.string.app_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
+                        Image(painterResource(R.drawable.ic_launcher_art), "About Tapstamp", Modifier.size(34.dp).clip(RoundedCornerShape(24)))
                     }
                 },
+                title = { Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge) },
                 actions = {
-                    FilledTonalButton(
-                        onClick = { inputFocus.dismiss(); showCategoriesSheet = true },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .testTag("new_category_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CreateNewFolder,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = stringResource(R.string.action_new_category))
-                    }
                     IconButton(
                         onClick = { inputFocus.dismiss(); showSettingsSheet = true },
                         modifier = Modifier.testTag("settings_button"),
@@ -328,19 +357,11 @@ fun TapstampScreen(
                 .navigationBarsPadding(),
         ) {
             val isExpanded = maxWidth >= 840.dp
-            val atTop by remember(isExpanded) {
-                derivedStateOf { !listState.canScrollBackward && (!isExpanded || !chartState.canScrollBackward) }
+            val scrolling by remember {
+                derivedStateOf { listState.isScrollInProgress || chartState.isScrollInProgress }
             }
-            LaunchedEffect(uiState.showKeyboard, atTop) {
-                if (!atTop) inputFocus.dismiss()
-                val enabled = uiState.showKeyboard ?: return@LaunchedEffect
-                if (launchPending) {
-                    launchPending = false
-                    if (enabled && atTop && !showSettingsSheet && !showCategoriesSheet) {
-                        focusRequester.requestFocus()
-                        keyboardController?.show()
-                    }
-                }
+            LaunchedEffect(scrolling) {
+                if (scrolling) inputFocus.dismiss()
             }
             val gutter = if (isExpanded) 0.dp else 16.dp
             fun LazyListScope.charts() {
@@ -369,22 +390,6 @@ fun TapstampScreen(
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 Column(Modifier.weight(if (isExpanded) 0.44f else 1f)) {
-                    CollapsingInput(visible = atTop) {
-                        QuickLogInputCard(
-                            allowText = uiState.allowText,
-                            inputText = uiState.inputText,
-                            pendingTimestampMillis = uiState.pendingStartTimestampMillis,
-                            inputError = uiState.inputError,
-                            activeCategoryName = uiState.activeCategory?.name ?: "General",
-                            lastCategoryValue = uiState.lastCategoryValue,
-                            focusRequester = focusRequester,
-                            onInputChanged = viewModel::onInputChanged,
-                            fieldModifier = inputFocus.field,
-                            onClearInput = viewModel::clearInput,
-                            onSubmit = handleSubmit,
-                            modifier = Modifier.padding(horizontal = gutter, vertical = 6.dp),
-                        )
-                    }
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
@@ -394,13 +399,39 @@ fun TapstampScreen(
                         contentPadding = PaddingValues(horizontal = gutter, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
+                        item(key = "quick_log") {
+                            LaunchedEffect(uiState.showKeyboard) {
+                                val enabled = uiState.showKeyboard ?: return@LaunchedEffect
+                                if (launchPending) {
+                                    launchPending = false
+                                    if (enabled && !listState.canScrollBackward && !showSettingsSheet) {
+                                        focusRequester.requestFocus()
+                                        keyboardController?.show()
+                                    }
+                                }
+                            }
+                            QuickLogInputCard(
+                                numberKeyboard = uiState.options.numberKeyboard,
+                                allowText = uiState.allowText,
+                                inputText = uiState.inputText,
+                                pendingTimestampMillis = uiState.pendingStartTimestampMillis,
+                                inputError = uiState.inputError,
+                                activeCategoryName = uiState.activeCategory?.name ?: "General",
+                                lastCategoryValue = uiState.lastCategoryValue,
+                                focusRequester = focusRequester,
+                                onInputChanged = viewModel::onInputChanged,
+                                onClearInput = viewModel::clearInput,
+                                onSubmit = handleSubmit,
+                                inputFocus = inputFocus,
+                            )
+                        }
                         item(key = "category_strip") {
                             CategorySelectorStrip(
                                 categories = uiState.categories,
                                 activeCategory = uiState.activeCategory,
                                 countsByCategory = uiState.categoryEntryCounts,
                                 onSelectCategory = viewModel::selectCategory,
-                                onOpenManager = { inputFocus.dismiss(); showCategoriesSheet = true },
+                                onOpenManager = { inputFocus.dismiss(); showCategories = true },
                             )
                         }
                         item(key = "period_controls") {
@@ -471,38 +502,6 @@ fun TapstampScreen(
         }
     }
 
-    if (showCategoriesSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showCategoriesSheet = false },
-            modifier = Modifier.testTag("categories_sheet"),
-        ) {
-            CategoriesManagementSheetContent(
-                categories = uiState.categories,
-                activeCategoryId = uiState.activeCategory?.id,
-                countsByCategory = uiState.categoryEntryCounts,
-                onCreateCategory = { name ->
-                    val created = viewModel.createCategory(name)
-                    if (created) {
-                        showCategoriesSheet = false
-                    }
-                    created
-                },
-                onSelectCategory = { cat ->
-                    viewModel.selectCategory(cat.id)
-                    showCategoriesSheet = false
-                },
-                onRequestDeleteCategory = { cat ->
-                    val count = uiState.categoryEntryCounts[cat.id] ?: 0
-                    if (count == 0) {
-                        viewModel.deleteCategory(cat.id)
-                    } else {
-                        categoryPendingDelete = cat
-                    }
-                },
-            )
-        }
-    }
-
     if (showSettingsSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSettingsSheet = false },
@@ -510,6 +509,8 @@ fun TapstampScreen(
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             SettingsSheetContent(
+                options = uiState.options,
+                onOption = viewModel::setOption,
                 allowText = uiState.allowText,
                 onAllowTextChange = viewModel::setAllowText,
                 showKeyboard = uiState.showKeyboard ?: true,
@@ -613,38 +614,11 @@ fun TapstampScreen(
             },
         )
     }
-
-    categoryPendingDelete?.let { cat ->
-        val entryCount = uiState.categoryEntryCounts[cat.id] ?: 0
-        AlertDialog(
-            onDismissRequest = { categoryPendingDelete = null },
-            title = { Text(stringResource(R.string.confirm_delete_category_title, cat.name)) },
-            text = { Text(stringResource(R.string.confirm_delete_category_body, entryCount)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        categoryPendingDelete = null
-                        viewModel.deleteCategory(cat.id)
-                    },
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error,
-                    ),
-                    modifier = Modifier.testTag("confirm_delete_category_button"),
-                ) {
-                    Text(stringResource(R.string.confirm_delete_category_action))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { categoryPendingDelete = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
-    }
 }
 
 @Composable
 private fun QuickLogInputCard(
+    numberKeyboard: Boolean,
     allowText: Boolean,
     inputText: String,
     pendingTimestampMillis: Long?,
@@ -652,18 +626,16 @@ private fun QuickLogInputCard(
     activeCategoryName: String,
     lastCategoryValue: Double?,
     focusRequester: FocusRequester,
-    fieldModifier: Modifier,
     onInputChanged: (String) -> Unit,
     onClearInput: () -> Unit,
     onSubmit: () -> Unit,
-    modifier: Modifier = Modifier,
+    inputFocus: InputFocus,
 ) {
+    val numbers = LocalNumbers.current
     val lockedFormatter = remember { SimpleDateFormat("HH:mm:ss.S", Locale.getDefault()) }
 
     ElevatedCard(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("quick_log_card"),
+        modifier = Modifier.fillMaxWidth().testTag("quick_log_card"),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.elevatedCardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -686,7 +658,7 @@ private fun QuickLogInputCard(
                     onValueChange = onInputChanged,
                     modifier = Modifier
                         .weight(1f)
-                        .then(fieldModifier)
+                        .then(inputFocus.field)
                         .focusRequester(focusRequester)
                         .onPreviewKeyEvent { event ->
                             val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
@@ -698,21 +670,16 @@ private fun QuickLogInputCard(
                             }
                         }
                         .testTag("numeric_entry_input"),
-                    singleLine = true,
+                    singleLine = !numbers.wrap || allowText,
+                    maxLines = if (numbers.wrap && !allowText) 4 else 1,
+                    visualTransformation = remember(numbers) { ThousandsTransformation(numbers) },
                     isError = inputError,
                     textStyle = (if (allowText) MaterialTheme.typography.titleLarge else NumericHeroStyle)
                         .copy(color = MaterialTheme.colorScheme.onSurface),
                     placeholder = {
-                        val placeholderText = if (allowText) {
-                            stringResource(R.string.input_placeholder_text)
-                        } else if (lastCategoryValue != null) {
-                            stringResource(
-                                R.string.input_placeholder_repeat,
-                                NumberFormatter.formatValue(lastCategoryValue),
-                            )
-                        } else {
-                            stringResource(R.string.input_placeholder)
-                        }
+                        val placeholderText = stringResource(
+                            if (allowText) R.string.input_placeholder_text else R.string.input_placeholder,
+                        )
                         Text(
                             text = placeholderText,
                             style = MaterialTheme.typography.bodyMedium,
@@ -734,7 +701,7 @@ private fun QuickLogInputCard(
                         }
                     },
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = if (allowText) KeyboardType.Text else KeyboardType.Decimal,
+                        keyboardType = if (numberKeyboard) KeyboardType.Decimal else KeyboardType.Text,
                         imeAction = ImeAction.Done,
                     ),
                     keyboardActions = KeyboardActions(
@@ -781,10 +748,10 @@ private fun QuickLogInputCard(
                 )
             }
 
-            val badgeBg = if (pendingTimestampMillis != null) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
+            val badgeBg = when {
+                pendingTimestampMillis != null -> MaterialTheme.colorScheme.primaryContainer
+                lastCategoryValue != null -> MaterialTheme.colorScheme.surfaceContainerLow
+                else -> MaterialTheme.colorScheme.surfaceContainerHigh
             }
             val badgeFg = if (pendingTimestampMillis != null) {
                 MaterialTheme.colorScheme.onPrimaryContainer
@@ -793,7 +760,7 @@ private fun QuickLogInputCard(
             }
 
             Surface(
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(16.dp),
                 color = badgeBg,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -809,45 +776,27 @@ private fun QuickLogInputCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Icon(
-                            imageVector = if (pendingTimestampMillis != null) {
-                                Icons.Rounded.FiberManualRecord
-                            } else {
-                                Icons.Rounded.Schedule
-                            },
-                            contentDescription = null,
-                            tint = badgeFg,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        val statusText = when {
-                            pendingTimestampMillis != null -> {
-                                "${stringResource(R.string.timestamp_locked_prefix)} ${lockedFormatter.format(Date(pendingTimestampMillis))}"
-                            }
-                            allowText && lastCategoryValue != null -> stringResource(
-                                R.string.timestamp_text_repeat,
-                                NumberFormatter.formatValue(lastCategoryValue),
+                        if (pendingTimestampMillis != null || lastCategoryValue != null) {
+                            Icon(
+                                if (pendingTimestampMillis != null) Icons.Rounded.FiberManualRecord else Icons.Rounded.Schedule,
+                                contentDescription = null, tint = badgeFg, modifier = Modifier.size(14.dp),
                             )
-                            allowText -> stringResource(R.string.timestamp_text)
-                            lastCategoryValue != null -> {
-                                stringResource(
-                                    R.string.timestamp_waiting_repeat,
-                                    NumberFormatter.formatValue(lastCategoryValue),
-                                )
-                            }
-                            else -> stringResource(R.string.timestamp_waiting)
+                            val locked = pendingTimestampMillis != null
+                            Text(
+                                text = if (pendingTimestampMillis != null) {
+                                    "${stringResource(R.string.timestamp_locked_prefix)} ${lockedFormatter.format(Date(pendingTimestampMillis))}"
+                                } else {
+                                    stringResource(R.string.timestamp_text_repeat, numbers.formatValue(requireNotNull(lastCategoryValue)))
+                                },
+                                style = if (locked) NumericReadoutStyle else MaterialTheme.typography.labelMedium,
+                                color = badgeFg,
+                                maxLines = if (numbers.wrap) Int.MAX_VALUE else 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        Text(
-                            text = statusText,
-                            style = if (pendingTimestampMillis != null) {
-                                NumericReadoutStyle.copy(color = badgeFg)
-                            } else {
-                                MaterialTheme.typography.labelMedium.copy(color = badgeFg)
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                     Surface(
+                        modifier = Modifier.widthIn(max = 128.dp),
                         shape = RoundedCornerShape(50),
                         color = MaterialTheme.colorScheme.secondaryContainer,
                     ) {
@@ -919,7 +868,7 @@ private fun CategorySelectorStrip(
                         },
                         label = {
                             Text(
-                                text = "${cat.name} · $count",
+                                text = "${cat.name} · ${LocalNumbers.current.group(count.toString())}",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1050,62 +999,18 @@ private fun TimeframeAndPeriodCard(
 
 @Composable
 private fun PeriodSummaryStrip(summary: PeriodSummary) {
+    val wrap = LocalNumbers.current.wrap
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().then(
+            if (wrap) Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.shapes.large)
+            else Modifier,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(if (wrap) 2.dp else 8.dp),
     ) {
-        KpiTile(
-            label = "Count",
-            value = summary.count.toString(),
-            modifier = Modifier.weight(1f),
-        )
-        KpiTile(
-            label = "Latest",
-            value = summary.latestValue?.let(NumberFormatter::formatValue) ?: "—",
-            modifier = Modifier.weight(1f),
-        )
-        KpiTile(
-            label = "Mean",
-            value = summary.meanValue?.let(NumberFormatter::formatValue) ?: "—",
-            modifier = Modifier.weight(1f),
-        )
-        KpiTile(
-            label = "Net /min",
-            value = summary.netRatePerMinute?.let(NumberFormatter::formatRate) ?: "—",
-            modifier = Modifier.weight(1.15f),
-        )
-    }
-}
-
-@Composable
-private fun KpiTile(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-            Text(
-                text = value,
-                style = NumericReadoutStyle.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        KpiTile("Count", summary.count.toDouble(), Modifier.weight(0.86f))
+        KpiTile("Latest", summary.latestValue, Modifier.weight(1f))
+        KpiTile("Mean", summary.meanValue, Modifier.weight(1f))
+        KpiTile("Net /min", summary.netRatePerMinute, Modifier.weight(1.2f), signed = true)
     }
 }
 
@@ -1142,7 +1047,7 @@ private fun EntriesSectionHeader(
             color = MaterialTheme.colorScheme.secondaryContainer,
         ) {
             Text(
-                text = "$count",
+                text = LocalNumbers.current.group(count.toString()),
                 style = NumericReadoutStyle.copy(color = MaterialTheme.colorScheme.onSecondaryContainer),
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
             )
@@ -1209,12 +1114,13 @@ private fun LoggedEntryRowCard(
         SimpleDateFormat(timePattern, Locale.getDefault()).format(Date(item.entry.startTimestampMillis))
     }
 
+    val numbers = LocalNumbers.current
     val (rateText, rateColor) = when (val st = item.rateStatus) {
         RateStatus.Text -> stringResource(R.string.text_entry) to MaterialTheme.colorScheme.primary
         is RateStatus.Baseline -> "Baseline" to chartColors.baselineBadge
         is RateStatus.InvalidInterval -> "Skipped (Δt ≤ 0)" to chartColors.negativeRate
         is RateStatus.Valid -> {
-            val formatted = "${NumberFormatter.formatSigned(st.deltaValue)} · ${NumberFormatter.formatRate(st.ratePerMinute)}"
+            val formatted = "${numbers.formatSigned(st.deltaValue)} · ${numbers.formatRate(st.ratePerMinute)}"
             val color = if (st.ratePerMinute < 0.0) chartColors.negativeRate else chartColors.positiveRate
             formatted to color
         }
@@ -1234,26 +1140,30 @@ private fun LoggedEntryRowCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Box(Modifier.size(9.dp).clip(CircleShape).background(rateColor))
-                Text(
-                    text = item.entry.text ?: NumberFormatter.formatValue(requireNotNull(item.entry.value)),
-                    modifier = Modifier.weight(1f),
-                    style = if (item.entry.text != null) MaterialTheme.typography.bodyLarge else NumericReadoutStyle.copy(
-                        fontSize = MaterialTheme.typography.titleMedium.fontSize,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                )
+                if (item.entry.text != null) {
+                    Text(item.entry.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                } else {
+                    AdaptiveNumber(
+                        requireNotNull(item.entry.value),
+                        NumericReadoutStyle.copy(
+                            fontSize = MaterialTheme.typography.titleMedium.fontSize,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        Modifier.weight(1f),
+                    )
+                }
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(12.dp),
                     color = rateColor.copy(alpha = 0.14f),
                     modifier = Modifier.widthIn(max = 156.dp),
                 ) {
-                    Text(
-                        text = rateText,
-                        style = NumericCaptionStyle.copy(color = rateColor, fontWeight = FontWeight.Medium),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val style = NumericCaptionStyle.copy(color = rateColor, fontWeight = FontWeight.Medium)
+                    val status = item.rateStatus
+                    if (status is RateStatus.Valid) {
+                        RateLabel(rateText, status, style, Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                    } else {
+                        Text(rateText, style = style, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                    }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1277,158 +1187,11 @@ private fun LoggedEntryRowCard(
     }
 }
 
-@Composable
-private fun CategoriesManagementSheetContent(
-    categories: List<CategoryEntity>,
-    activeCategoryId: Long?,
-    countsByCategory: Map<Long, Int>,
-    onCreateCategory: (String) -> Boolean,
-    onSelectCategory: (CategoryEntity) -> Unit,
-    onRequestDeleteCategory: (CategoryEntity) -> Unit,
-) {
-    val focus = rememberInputFocus()
-    var draftName by remember { mutableStateOf("") }
-    var nameError by remember { mutableStateOf(false) }
-
-    val tryCreate: () -> Unit = {
-        val ok = onCreateCategory(draftName)
-        if (ok) {
-            draftName = ""
-            nameError = false
-        } else {
-            nameError = true
-        }
-    }
-
-    Column(
-        modifier = focus.container
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 8.dp)
-            .navigationBarsPadding(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.categories_title),
-            style = MaterialTheme.typography.titleLarge,
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            OutlinedTextField(
-                value = draftName,
-                onValueChange = {
-                    draftName = it
-                    nameError = false
-                },
-                label = { Text(stringResource(R.string.new_category_label)) },
-                placeholder = { Text(stringResource(R.string.new_category_placeholder)) },
-                singleLine = true,
-                isError = nameError,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { tryCreate() }),
-                modifier = Modifier
-                    .weight(1f)
-                    .then(focus.field)
-                    .testTag("new_category_name_input"),
-                shape = RoundedCornerShape(14.dp),
-            )
-            Button(
-                onClick = tryCreate,
-                modifier = Modifier.testTag("create_category_button"),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(stringResource(R.string.create_category_action))
-            }
-        }
-
-        if (nameError) {
-            Text(
-                text = stringResource(R.string.category_error_invalid),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-
-        HorizontalDivider()
-
-        val canDelete = categories.size > 1
-        categories.forEach { cat ->
-            val count = countsByCategory[cat.id] ?: 0
-            val isActive = cat.id == activeCategoryId
-            Surface(
-                onClick = { onSelectCategory(cat) },
-                shape = RoundedCornerShape(16.dp),
-                color = if (isActive) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("manage_category_row_${cat.id}"),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = cat.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = if (isActive) "Active · $count entries" else "$count entries",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(
-                        onClick = { onRequestDeleteCategory(cat) },
-                        enabled = canDelete,
-                        modifier = Modifier.testTag("delete_category_${cat.id}"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = stringResource(R.string.action_delete_category),
-                            tint = if (canDelete) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        if (!canDelete) {
-            Text(
-                text = stringResource(R.string.category_min_one_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-    }
-}
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsSheetContent(
+    options: DisplayOptions,
+    onOption: (Option, Boolean) -> Unit,
     allowText: Boolean,
     onAllowTextChange: (Boolean) -> Unit,
     showKeyboard: Boolean,
@@ -1464,10 +1227,39 @@ private fun SettingsSheetContent(
             "settings_keyboard", stringResource(R.string.keyboard_launch),
             stringResource(R.string.keyboard_launch_description), showKeyboard, onKeyboardChange,
         )
+        Text("Entry keyboard", style = MaterialTheme.typography.titleSmall)
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            listOf("Number", "Standard").forEachIndexed { index, name ->
+                SegmentedButton(
+                    selected = options.numberKeyboard == (index == 0),
+                    shape = SegmentedButtonDefaults.itemShape(index, 2),
+                    onClick = { onOption(Option.NUMBER_KEYBOARD, index == 0) },
+                    modifier = Modifier.testTag("keyboard_$index"),
+                ) { Text(name) }
+            }
+        }
+        SettingsSwitch(
+            "settings_category_focus", "Focus new category", "Open the standard keyboard when managing categories.",
+            options.categoryFocus,
+        ) { onOption(Option.CATEGORY_FOCUS, it) }
         SettingsSwitch(
             "settings_location", stringResource(R.string.record_location),
             stringResource(R.string.record_location_description), recordLocation, onLocationChange,
         )
+        Text("Number display", style = MaterialTheme.typography.titleMedium)
+        SettingsSwitch(
+            "settings_scientific", "Scientific notation", "Show large or very small numbers as 1.23E9 when needed.",
+            options.numbers.scientific,
+        ) { onOption(Option.SCIENTIFIC, it) }
+        SettingsSwitch(
+            "settings_wrap", "Wrap long numbers", "Use extra lines when a number won’t fit.",
+            options.numbers.wrap,
+        ) { onOption(Option.WRAP, it) }
+        SettingsSwitch(
+            "settings_grouping", "Thousands separators", "Group digits with commas, as in 1,234,567.",
+            options.numbers.grouping,
+        ) { onOption(Option.GROUPING, it) }
+        Text("Data", style = MaterialTheme.typography.titleMedium)
         SettingsActionCard(
             icon = Icons.Rounded.Upload,
             title = stringResource(R.string.action_import),
@@ -1517,7 +1309,7 @@ private fun SettingsSheetContent(
 }
 
 @Composable
-private fun SettingsSwitch(
+internal fun SettingsSwitch(
     tag: String,
     title: String,
     description: String,

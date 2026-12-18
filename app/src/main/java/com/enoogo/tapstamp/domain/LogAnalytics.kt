@@ -1,7 +1,6 @@
 package com.enoogo.tapstamp.domain
 
 import com.enoogo.tapstamp.data.LogEntryEntity
-import java.text.DecimalFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -67,37 +66,6 @@ data class PeriodAnalytics(
     val summary: PeriodSummary,
 )
 
-object NumberFormatter {
-    private val compactFormat = DecimalFormat("#,##0.####")
-    private val signedFormat = DecimalFormat("+#,##0.####;-#,##0.####")
-
-    fun formatValue(value: Double): String {
-        if (value.isNaN() || value.isInfinite()) return "—"
-        val normalized = if (value == -0.0) 0.0 else value
-        return compactFormat.format(normalized)
-    }
-
-    fun formatSigned(value: Double): String {
-        if (value.isNaN() || value.isInfinite()) return "—"
-        val normalized = if (value == -0.0) 0.0 else value
-        return signedFormat.format(normalized)
-    }
-
-    fun formatRate(ratePerMin: Double): String {
-        if (ratePerMin.isNaN() || ratePerMin.isInfinite()) return "—"
-        val normalized = if (ratePerMin == -0.0) 0.0 else ratePerMin
-        return "${signedFormat.format(normalized)}/min"
-    }
-
-    fun formatMinutes(minutes: Double): String {
-        return when {
-            minutes < 1.0 -> String.format(Locale.getDefault(), "%.1fs", minutes * 60.0)
-            minutes < 60.0 -> String.format(Locale.getDefault(), "%.2f min", minutes)
-            else -> String.format(Locale.getDefault(), "%.2f hr", minutes / 60.0)
-        }
-    }
-}
-
 object LogAnalyticsEngine {
     fun compute(
         allEntries: List<LogEntryEntity>,
@@ -107,6 +75,7 @@ object LogAnalyticsEngine {
         nowMillis: Long = System.currentTimeMillis(),
         timeZone: TimeZone = TimeZone.getDefault(),
         locale: Locale = Locale.getDefault(),
+        numbers: NumberFormatter = NumberFormatter(),
     ): PeriodAnalytics {
         val bounds = TimePeriodHelper.boundsFor(timeframe, anchorMillis, nowMillis, timeZone, locale)
         val filtered = allEntries
@@ -134,6 +103,7 @@ object LogAnalyticsEngine {
             aggregation = aggregation,
             timeFmt = timeFmt,
             fullFmt = fullFmt,
+            numbers = numbers,
             timeZone = timeZone,
             locale = locale,
         )
@@ -142,6 +112,7 @@ object LogAnalyticsEngine {
             enriched = enriched,
             timeFmt = timeFmt,
             fullFmt = fullFmt,
+            numbers = numbers,
         )
 
         return PeriodAnalytics(
@@ -228,6 +199,7 @@ object LogAnalyticsEngine {
         aggregation: BucketAggregation,
         timeFmt: SimpleDateFormat,
         fullFmt: SimpleDateFormat,
+        numbers: NumberFormatter,
         timeZone: TimeZone,
         locale: Locale,
     ): Pair<List<ValueChartPoint>, List<Pair<Float, String>>> {
@@ -249,7 +221,7 @@ object LogAnalyticsEngine {
                     xFraction = x.coerceIn(0f, 1f),
                     value = item.entry.value,
                     label = label,
-                    detailTitle = item.entry.text ?: NumberFormatter.formatValue(requireNotNull(item.entry.value)),
+                    detailTitle = item.entry.text ?: numbers.formatValue(requireNotNull(item.entry.value)),
                     detailSubtitle = "Start ${fullFmt.format(Date(item.entry.startTimestampMillis))}",
                     count = 1,
                 )
@@ -282,7 +254,7 @@ object LogAnalyticsEngine {
                     xFraction = x,
                     value = value,
                     label = shortLabel,
-                    detailTitle = "${NumberFormatter.formatValue(value)} ($tag)",
+                    detailTitle = "${numbers.formatValue(value)} ($tag)",
                     detailSubtitle = "$fullLabel · ${run.size} ${if (run.size == 1) "entry" else "entries"}",
                     count = run.size,
                 )
@@ -333,6 +305,7 @@ object LogAnalyticsEngine {
         enriched: List<EnrichedLogEntry>,
         timeFmt: SimpleDateFormat,
         fullFmt: SimpleDateFormat,
+        numbers: NumberFormatter,
     ): Pair<List<RateChartPoint>, List<Pair<Float, String>>> {
         if (enriched.isEmpty()) return emptyList<RateChartPoint>() to emptyList()
 
@@ -351,14 +324,14 @@ object LogAnalyticsEngine {
             val (title, subtitle) = when (val status = item.rateStatus) {
                 RateStatus.Text -> requireNotNull(item.entry.text) to "Start $timestampStr"
                 RateStatus.Baseline -> {
-                    "Baseline" to "Value ${NumberFormatter.formatValue(requireNotNull(item.entry.value))} at $timestampStr"
+                    "Baseline" to "Value ${numbers.formatValue(requireNotNull(item.entry.value))} at $timestampStr"
                 }
                 is RateStatus.InvalidInterval -> {
-                    "Skipped (Δt ≤ 0 min)" to "Δv ${NumberFormatter.formatSigned(item.deltaValue ?: 0.0)} · Δt ${status.elapsedMillis} ms"
+                    "Skipped (Δt ≤ 0 min)" to "Δv ${numbers.formatSigned(item.deltaValue ?: 0.0)} · Δt ${status.elapsedMillis} ms"
                 }
                 is RateStatus.Valid -> {
-                    NumberFormatter.formatRate(status.ratePerMinute) to
-                        "Δv ${NumberFormatter.formatSigned(status.deltaValue)} over ${NumberFormatter.formatMinutes(status.elapsedMinutes)} · $timestampStr"
+                    numbers.formatRate(status.ratePerMinute) to
+                        "Δv ${numbers.formatSigned(status.deltaValue)} over ${numbers.formatMinutes(status.elapsedMinutes)} · $timestampStr"
                 }
             }
             RateChartPoint(

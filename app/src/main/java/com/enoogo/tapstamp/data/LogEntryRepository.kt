@@ -23,6 +23,9 @@ interface LogEntryRepository {
 
     suspend fun createCategory(name: String): Long
 
+    suspend fun renameCategory(id: Long, name: String)
+    suspend fun reorderCategories(ids: List<Long>)
+
     suspend fun deleteCategory(id: Long)
 
     suspend fun ensureDefaultCategory(): Long
@@ -113,6 +116,16 @@ class RoomLogEntryRepository(
                 createdAtMillis = System.currentTimeMillis(),
             ),
         )
+    }
+
+    override suspend fun renameCategory(id: Long, name: String) {
+        categoryDao.rename(id, name)
+    }
+
+    override suspend fun reorderCategories(ids: List<Long>) {
+        database.withTransaction {
+            ids.forEachIndexed { index, id -> categoryDao.setOrder(id, index) }
+        }
     }
 
     override suspend fun deleteCategory(id: Long) {

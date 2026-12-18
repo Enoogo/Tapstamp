@@ -1,5 +1,6 @@
 package com.enoogo.tapstamp.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -66,12 +67,13 @@ internal fun EditEntrySheet(
     onDismiss: () -> Unit,
     onSave: (Double?, String?, Long) -> Unit,
 ) {
+    val numbers = LocalNumbers.current
     val start = entry.startTimestampMillis
     val originalDate = remember(start) { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(start)) }
     val originalTime = remember(start) { SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date(start)) }
     var date by rememberSaveable(entry.id) { mutableStateOf(originalDate) }
     var time by rememberSaveable(entry.id) { mutableStateOf(originalTime) }
-    var content by rememberSaveable(entry.id) { mutableStateOf(entry.text ?: entry.value.toString()) }
+    var content by rememberSaveable(entry.id) { mutableStateOf(entry.text ?: numbers.editable(requireNotNull(entry.value))) }
     var pickDate by rememberSaveable { mutableStateOf(false) }
     val textEnabled = allowText || entry.text != null
     val number = if (entry.text == content) null else NumberInputParser.parseOrNull(content.trim())
@@ -94,8 +96,13 @@ internal fun EditEntrySheet(
                 value = content, onValueChange = { content = it },
                 modifier = focus.field.fillMaxWidth().testTag("edit_value"),
                 label = { Text(stringResource(if (textEnabled) R.string.edit_content else R.string.input_label)) },
-                keyboardOptions = KeyboardOptions(keyboardType = if (textEnabled) KeyboardType.Text else KeyboardType.Decimal),
-                maxLines = 4, isError = invalidValue,
+                visualTransformation = remember(numbers) { ThousandsTransformation(numbers) },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (textEnabled || content.contains('E', true)) KeyboardType.Text else KeyboardType.Decimal,
+                ),
+                singleLine = number != null && !numbers.wrap,
+                maxLines = if (number != null && !numbers.wrap) 1 else 4,
+                isError = invalidValue,
             )
             OutlinedTextField(
                 value = date, onValueChange = { date = it },
@@ -161,6 +168,7 @@ internal fun EditEntrySheet(
 internal fun EntryInfoSheet(entry: LogEntryEntity, onDismiss: () -> Unit) {
     val format = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.US) }
     fun stamp(millis: Long) = format.format(Date(millis))
+    val numbers = LocalNumbers.current
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     ModalBottomSheet(
@@ -176,12 +184,17 @@ internal fun EntryInfoSheet(entry: LogEntryEntity, onDismiss: () -> Unit) {
             item {
                 Surface(color = colors.secondaryContainer, shape = MaterialTheme.shapes.large) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(entry.text ?: entry.value.toString(), style = type.titleLarge)
+                        Text(
+                            entry.text ?: numbers.group(numbers.editable(requireNotNull(entry.value))),
+                            style = type.titleLarge,
+                            modifier = if (numbers.wrap || entry.text != null) Modifier
+                                else Modifier.horizontalScroll(rememberScrollState()),
+                        )
                         Text(stamp(entry.startTimestampMillis), style = type.bodyMedium)
                         Text("Created ${stamp(entry.createdAtMillis)}", style = type.bodySmall)
                         if (entry.latitude != null) {
                             Text("Location", style = type.labelLarge, modifier = Modifier.padding(top = 8.dp))
-                            Text("${entry.latitude}, ${entry.longitude}", style = type.bodyMedium)
+                            Text("${numbers.editable(entry.latitude)}, ${numbers.editable(requireNotNull(entry.longitude))}", style = type.bodyMedium)
                             entry.accuracyMeters?.let { Text("Accuracy ±${it.toInt()} m", style = type.bodySmall) }
                         }
                     }
@@ -196,7 +209,12 @@ internal fun EntryInfoSheet(entry: LogEntryEntity, onDismiss: () -> Unit) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Edit ${entry.history.size - index} · ${stamp(edit.editedAtMillis)}", style = type.labelMedium, color = colors.primary)
                         Text("Previous value", style = type.labelSmall, color = colors.onSurfaceVariant)
-                        Text(edit.text ?: edit.value.toString(), style = type.bodyLarge)
+                        Text(
+                            edit.text ?: numbers.group(numbers.editable(requireNotNull(edit.value))),
+                            style = type.bodyLarge,
+                            modifier = if (numbers.wrap || edit.text != null) Modifier
+                                else Modifier.horizontalScroll(rememberScrollState()),
+                        )
                         Text(stamp(edit.startTimestampMillis), style = type.bodySmall)
                     }
                 }

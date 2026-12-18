@@ -2,12 +2,14 @@ package com.enoogo.tapstamp
 
 import com.enoogo.tapstamp.data.ActiveCategoryStore
 import com.enoogo.tapstamp.data.CategoryEntity
+import com.enoogo.tapstamp.data.DisplayOptions
 import com.enoogo.tapstamp.data.EntryLocation
-import com.enoogo.tapstamp.domain.ImportRow
 import com.enoogo.tapstamp.data.LogEntryEntity
 import com.enoogo.tapstamp.data.LogEntryRepository
+import com.enoogo.tapstamp.data.Option
 import com.enoogo.tapstamp.domain.BucketAggregation
 import com.enoogo.tapstamp.domain.ExportSerializer
+import com.enoogo.tapstamp.domain.ImportRow
 import com.enoogo.tapstamp.domain.LogAnalyticsEngine
 import com.enoogo.tapstamp.domain.NumberInputParser
 import com.enoogo.tapstamp.domain.RateStatus
@@ -15,6 +17,8 @@ import com.enoogo.tapstamp.domain.Timeframe
 import com.enoogo.tapstamp.ui.TapstampViewModel
 import com.enoogo.tapstamp.ui.components.contiguousRuns
 import com.enoogo.tapstamp.ui.components.noteBounds
+import java.util.Calendar
+import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -33,8 +37,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.util.Calendar
-import java.util.TimeZone
 
 private class FakeLogEntryRepository : LogEntryRepository {
     private val items = MutableStateFlow<List<LogEntryEntity>>(emptyList())
@@ -75,6 +77,13 @@ private class FakeLogEntryRepository : LogEntryRepository {
         return id
     }
 
+    override suspend fun renameCategory(id: Long, name: String) {
+        cats.value = cats.value.map { if (it.id == id) it.copy(name = name) else it }
+    }
+    override suspend fun reorderCategories(ids: List<Long>) {
+        cats.value = cats.value.sortedBy { ids.indexOf(it.id) }
+    }
+
     override suspend fun deleteCategory(id: Long) {
         cats.value = cats.value.filterNot { it.id == id }
         items.value = items.value.filterNot { it.categoryId == id }
@@ -89,6 +98,8 @@ private class FakeLogEntryRepository : LogEntryRepository {
 }
 
 private class FakeActiveCategoryStore(initialId: Long? = null) : ActiveCategoryStore {
+    override val options = MutableStateFlow(DisplayOptions())
+    override suspend fun setOption(option: Option, value: Boolean) = error("Unused")
     override val showKeyboard = MutableStateFlow(true)
     override val recordLocation = MutableStateFlow(false)
     override suspend fun setShowKeyboard(enabled: Boolean) { showKeyboard.value = enabled }

@@ -1,4 +1,4 @@
 {
   "name": "Tapstamp",
-  "description": "Offline Android logger for timestamped numbers and text with charts, edit history, optional location and CSV/JSON import and export."
+  "description": "Offline Android logger for timestamped numbers and text with configurable number formatting, sortable categories, charts, edit history, optional location and CSV/JSON import and export."
 }

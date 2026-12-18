@@ -1,15 +1,7 @@
 package com.enoogo.tapstamp.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -52,20 +44,4 @@ internal class InputFocus(private val focus: FocusManager, private val keyboard:
             }
         }
     }
-}
-
-@Composable
-internal fun CollapsingInput(visible: Boolean, content: @Composable () -> Unit) {
-    // Material 3 emphasized decelerate on entry, emphasized accelerate on exit.
-    AnimatedVisibility(
-        visible = visible,
-        enter = expandVertically(
-            expandFrom = Alignment.Top,
-            animationSpec = tween(300, easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)),
-        ) + fadeIn(tween(150)),
-        exit = shrinkVertically(
-            shrinkTowards = Alignment.Top,
-            animationSpec = tween(200, easing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)),
-        ) + fadeOut(tween(100)),
-    ) { content() }
 }

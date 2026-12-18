@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timeline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
@@ -33,9 +34,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,7 +57,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -72,10 +77,10 @@ import com.enoogo.tapstamp.domain.RateChartPoint
 import com.enoogo.tapstamp.domain.RateStatus
 import com.enoogo.tapstamp.domain.Timeframe
 import com.enoogo.tapstamp.domain.ValueChartPoint
+import com.enoogo.tapstamp.ui.LocalNumbers
 import com.enoogo.tapstamp.ui.theme.LocalPulseChartColors
 import com.enoogo.tapstamp.ui.theme.NumericCaptionStyle
 import com.enoogo.tapstamp.ui.theme.NumericReadoutStyle
-import java.text.DecimalFormat
 import kotlin.math.abs
 
 @Composable
@@ -88,6 +93,7 @@ fun ValuesLineChartCard(
     modifier: Modifier = Modifier,
 ) {
     val chartColors = LocalPulseChartColors.current
+    val numbers = LocalNumbers.current
     val fractions = remember(points) { points.map { it.xFraction } }
     val notes = remember(points) { points.map { if (it.value == null) it.detailTitle else null } }
     val hasNotes = notes.any { it != null }
@@ -132,29 +138,15 @@ fun ValuesLineChartCard(
                                 .size(18.dp),
                         )
                     }
-                    Column {
-                        Text(
-                            text = stringResource(R.string.chart_values_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        val subtitleText = if (timeframe == Timeframe.DAY) {
-                            "Chronological readings"
-                        } else {
-                            when (aggregation) {
-                                BucketAggregation.AVG -> "Bucket average"
-                                BucketAggregation.SUM -> "Bucket sum"
-                                BucketAggregation.LAST -> "Latest per bucket"
-                                BucketAggregation.RAW -> "All readings"
-                            }
-                        }
-                        Text(
-                            text = subtitleText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    val description = if (timeframe == Timeframe.DAY) {
+                        "Chronological readings"
+                    } else when (aggregation) {
+                        BucketAggregation.AVG -> "Bucket average"
+                        BucketAggregation.SUM -> "Bucket sum"
+                        BucketAggregation.LAST -> "Latest per bucket"
+                        BucketAggregation.RAW -> "All readings"
                     }
+                    ChartHeading(stringResource(R.string.chart_values_title), description, "values_info")
                 }
             }
 
@@ -198,6 +190,10 @@ fun ValuesLineChartCard(
                 )
 
                 val textMeasurer = rememberTextMeasurer()
+                val (minY, maxY) = remember(points) {
+                    computeNumericRange(points.mapNotNull { it.value }, includeZeroIfNear = false)
+                }
+                val axisWidth = rememberAxisWidth(numbers, minY, maxY, textMeasurer, 56)
                 val surfaceDotBorder = MaterialTheme.colorScheme.surfaceContainerLow
 
                 Box(
@@ -208,32 +204,30 @@ fun ValuesLineChartCard(
                         .semantics {
                             contentDescription = "Recorded values line chart with ${points.size} points. Selected: ${activePoint.detailTitle}"
                         }
-                        .pointerInput(points) {
+                        .pointerInput(points, axisWidth) {
                             detectTapGestures { offset ->
                                 selectedIdx = findNearestPointIndex(
                                     touchX = offset.x,
                                     width = size.width.toFloat() - 14.dp.toPx(),
-                                    leftPad = 56.dp.toPx(),
+                                    leftPad = axisWidth.coerceAtMost(size.width * 0.4f),
                                     fractions = fractions,
                                 )
                             }
                         }
-                        .pointerInput(points) {
+                        .pointerInput(points, axisWidth) {
                             detectHorizontalDragGestures { change, _ ->
                                 change.consume()
                                 selectedIdx = findNearestPointIndex(
                                     touchX = change.position.x,
                                     width = size.width.toFloat() - 14.dp.toPx(),
-                                    leftPad = 56.dp.toPx(),
+                                    leftPad = axisWidth.coerceAtMost(size.width * 0.4f),
                                     fractions = fractions,
                                 )
                             }
                         },
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val values = points.mapNotNull { it.value }
-                        val (minY, maxY) = computeNumericRange(values, includeZeroIfNear = false)
-                        val leftPad = 56.dp.toPx()
+                        val leftPad = axisWidth.coerceAtMost(size.width * 0.4f)
                         val rightPad = 14.dp.toPx()
                         val topPad = if (hasNotes) 32.dp.toPx() + 16.sp.toPx() else 14.dp.toPx()
                         val bottomPad = 26.dp.toPx()
@@ -247,6 +241,7 @@ fun ValuesLineChartCard(
                             )
                         }
                         if (points.any { it.value != null }) drawHorizontalGridAndYAxis(
+                            numbers = numbers,
                             minY = minY,
                             maxY = maxY,
                             leftPad = leftPad,
@@ -328,6 +323,7 @@ fun RateOfChangeChartCard(
     modifier: Modifier = Modifier,
 ) {
     val chartColors = LocalPulseChartColors.current
+    val numbers = LocalNumbers.current
     val validRates = remember(points) {
         points.mapNotNull { (it.rateStatus as? RateStatus.Valid)?.ratePerMinute }
     }
@@ -378,19 +374,11 @@ fun RateOfChangeChartCard(
                                 .size(18.dp),
                         )
                     }
-                    Column {
-                        Text(
-                            text = stringResource(R.string.chart_rate_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "Δvalue / Δminutes between consecutive start timestamps",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    ChartHeading(
+                        stringResource(R.string.chart_rate_title),
+                        "Δvalue / Δminutes between consecutive start timestamps",
+                        "rate_info",
+                    )
                 }
             }
 
@@ -445,6 +433,10 @@ fun RateOfChangeChartCard(
                 )
 
                 val textMeasurer = rememberTextMeasurer()
+                val (minY, maxY) = remember(points) {
+                    computeNumericRange(validRates.ifEmpty { listOf(0.0) }, includeZeroIfNear = true)
+                }
+                val axisWidth = rememberAxisWidth(numbers, minY, maxY, textMeasurer, 60)
                 val surfaceDotBorder = MaterialTheme.colorScheme.surfaceContainerLow
 
                 Box(
@@ -455,31 +447,30 @@ fun RateOfChangeChartCard(
                         .semantics {
                             contentDescription = "Rate of change line chart with ${validRates.size} computed intervals. Selected: ${activePoint.detailTitle}"
                         }
-                        .pointerInput(points) {
+                        .pointerInput(points, axisWidth) {
                             detectTapGestures { offset ->
                                 selectedIdx = findNearestPointIndex(
                                     touchX = offset.x,
                                     width = size.width.toFloat() - 14.dp.toPx(),
-                                    leftPad = 60.dp.toPx(),
+                                    leftPad = axisWidth.coerceAtMost(size.width * 0.4f),
                                     fractions = fractions,
                                 )
                             }
                         }
-                        .pointerInput(points) {
+                        .pointerInput(points, axisWidth) {
                             detectHorizontalDragGestures { change, _ ->
                                 change.consume()
                                 selectedIdx = findNearestPointIndex(
                                     touchX = change.position.x,
                                     width = size.width.toFloat() - 14.dp.toPx(),
-                                    leftPad = 60.dp.toPx(),
+                                    leftPad = axisWidth.coerceAtMost(size.width * 0.4f),
                                     fractions = fractions,
                                 )
                             }
                         },
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val (minY, maxY) = computeNumericRange(validRates.ifEmpty { listOf(0.0) }, includeZeroIfNear = true)
-                        val leftPad = 60.dp.toPx()
+                        val leftPad = axisWidth.coerceAtMost(size.width * 0.4f)
                         val rightPad = 14.dp.toPx()
                         val topPad = if (hasNotes) 32.dp.toPx() + 16.sp.toPx() else 14.dp.toPx()
                         val bottomPad = 26.dp.toPx()
@@ -493,6 +484,7 @@ fun RateOfChangeChartCard(
                             )
                         }
                         if (points.any { it.value != null }) drawHorizontalGridAndYAxis(
+                            numbers = numbers,
                             minY = minY,
                             maxY = maxY,
                             leftPad = leftPad,
@@ -615,6 +607,24 @@ fun RateOfChangeChartCard(
 }
 
 @Composable
+private fun androidx.compose.foundation.layout.RowScope.ChartHeading(title: String, description: String, tag: String) {
+    var showInfo by remember { mutableStateOf(false) }
+    Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+    IconButton(onClick = { showInfo = true }, modifier = Modifier.testTag(tag)) {
+        Icon(painterResource(R.drawable.ic_info), "About $title", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (showInfo) {
+        AlertDialog(
+            onDismissRequest = { showInfo = false },
+            icon = { Icon(painterResource(R.drawable.ic_info), null) },
+            title = { Text(title) },
+            text = { Text(description) },
+            confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Close") } },
+        )
+    }
+}
+
+@Composable
 private fun SelectedPointBanner(
     title: String,
     subtitle: String,
@@ -644,14 +654,14 @@ private fun SelectedPointBanner(
                     text = title,
                     style = NumericReadoutStyle,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = if (LocalNumbers.current.wrap) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = subtitle,
                     style = NumericCaptionStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = if (LocalNumbers.current.wrap) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -829,6 +839,29 @@ private fun DrawScope.drawNoteLabels(
     }
 }
 
+@Composable
+private fun rememberAxisWidth(
+    numbers: NumberFormatter,
+    minY: Double,
+    maxY: Double,
+    textMeasurer: TextMeasurer,
+    minWidth: Int,
+): Float {
+    val density = LocalDensity.current
+    return remember(numbers, minY, maxY, textMeasurer, density) {
+        with(density) {
+            val normal = minWidth.dp.toPx()
+            if (numbers.scientific) normal else {
+                val longest = (0..4).maxOf { i ->
+                    val label = numbers.plainLabel(maxY - (maxY - minY) * i / 4)
+                    textMeasurer.measure(label, NumericCaptionStyle.copy(fontSize = 10.sp)).size.width
+                }
+                (longest + 8.dp.toPx()).coerceIn(normal, 108.dp.toPx())
+            }
+        }
+    }
+}
+
 private fun computeNumericRange(
     values: List<Double>,
     includeZeroIfNear: Boolean,
@@ -851,6 +884,7 @@ private fun computeNumericRange(
 }
 
 private fun DrawScope.drawHorizontalGridAndYAxis(
+    numbers: NumberFormatter,
     minY: Double,
     maxY: Double,
     leftPad: Float,
@@ -864,32 +898,40 @@ private fun DrawScope.drawHorizontalGridAndYAxis(
     val steps = 4
     val tickStyle = NumericCaptionStyle.copy(color = labelColor)
     val maxWidth = (leftPad - 6.dp.toPx()).coerceAtLeast(1f)
-    val compact = DecimalFormat("0.##")
-    val scientific = DecimalFormat("0.#E0")
+    val small = tickStyle.copy(fontSize = 10.sp)
+    val available = maxWidth.toInt().coerceAtLeast(1)
+    // Use consistent precision across the whole axis, with a shorter decimal before an exponent.
+    val ticks = (0..steps).map { maxY - (maxY - minY) * (it.toDouble() / steps) }
+    fun fits(labels: List<String>) = labels.all { textMeasurer.measure(it, small).size.width <= available }
+    var labels = ticks.map { numbers.plainLabel(it) }
+    if (!fits(labels)) {
+        val shorter = ticks.map { numbers.plainLabel(it, places = 2) }
+        if (shorter.distinct().size == labels.distinct().size) labels = shorter
+        if (numbers.scientific && !fits(labels)) {
+            for (digits in 4 downTo 2) {
+                val exponents = ticks.map { numbers.exponent(it, digits = digits) }
+                if (fits(exponents)) {
+                    labels = exponents
+                    break
+                }
+            }
+        }
+    }
     for (i in 0..steps) {
         val fraction = i.toFloat() / steps.toFloat()
         val y = topPad + plotH * fraction
-        val value = maxY - (maxY - minY) * fraction
         drawLine(
             color = gridColor,
             start = Offset(leftPad, y),
             end = Offset(leftPad + plotW, y),
             strokeWidth = 1.dp.toPx(),
         )
-        // The rate units are in the chart heading. Use a shorter tick if needed.
-        var measured = textMeasurer.measure(NumberFormatter.formatValue(value), style = tickStyle, maxLines = 1)
-        if (measured.size.width > maxWidth) {
-            val short = if (abs(value) >= 10_000 || abs(value) < 0.01) scientific else compact
-            measured = textMeasurer.measure(short.format(value), style = tickStyle, maxLines = 1)
-            if (measured.size.width > maxWidth) {
-                val fit = (maxWidth - 0.5f) / measured.size.width
-                measured = textMeasurer.measure(
-                    short.format(value),
-                    style = tickStyle.copy(fontSize = tickStyle.fontSize * fit),
-                    maxLines = 1,
-                )
-            }
-        }
+        val label = labels[i]
+        val measured = textMeasurer.measure(
+            label, style = if (textMeasurer.measure(label, tickStyle).size.width > available) small else tickStyle,
+            constraints = Constraints(maxWidth = available),
+            maxLines = if (numbers.wrap) 2 else 1, overflow = TextOverflow.Ellipsis,
+        )
         val textX = (leftPad - 6.dp.toPx() - measured.size.width).coerceAtLeast(0f)
         val textY = (y - measured.size.height / 2f).coerceIn(0f, size.height - measured.size.height)
         drawText(
