@@ -1,13 +1,18 @@
 package com.enoogo.tapstamp
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
@@ -24,9 +29,13 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.pressBack
+import com.enoogo.tapstamp.data.CategoryEntity
 import com.enoogo.tapstamp.data.DataStoreActiveCategoryStore
+import com.enoogo.tapstamp.data.LogEntryEntity
+import com.enoogo.tapstamp.data.Option
 import com.enoogo.tapstamp.data.TapstampDatabase
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -49,6 +58,8 @@ class TapstampRobolectricTest {
         // The Preferences DataStore delegate can outlive the individual Robolectric activity.
         val store = DataStoreActiveCategoryStore(ApplicationProvider.getApplicationContext())
         store.setShowKeyboard(true)
+        store.setOption(Option.CONFIRM_ENTRY_DELETE, true)
+        store.setOption(Option.KEYBOARD_ON_RETURN, false)
         store.setAllowText(false)
         store.setActiveCategoryId(1L)
         val db = TapstampDatabase.getInstance(ApplicationProvider.getApplicationContext())
@@ -265,5 +276,99 @@ class TapstampRobolectricTest {
         composeRule.waitForIdle()
         list.performScrollToNode(hasTestTag("category_selector_strip"))
         composeRule.onNodeWithText("General · 0").assertIsDisplayed()
+    }
+
+    @Test
+    fun chartPinchScrubPanAndJumpFollowTheSelectedEntry() {
+        waitForLaunchFocus()
+        val db = TapstampDatabase.getInstance(ApplicationProvider.getApplicationContext())
+        val now = System.currentTimeMillis()
+        val ids = runBlocking {
+            (1..5).map { i ->
+                db.logEntryDao().insert(LogEntryEntity(value = i.toDouble(), startTimestampMillis = now + i))
+            }
+        }
+        val list = composeRule.onNodeWithTag("dashboard_lazy_list")
+        composeRule.waitUntil(7000) {
+            composeRule.onAllNodes(hasContentDescription("5 points", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        list.performScrollToIndex(4)
+        val chart = composeRule.onNodeWithTag("values_line_canvas")
+        chart.performTouchInput {
+            val start = 56.dp.toPx()
+            val plot = width - start - 14.dp.toPx()
+            fun at(x: Float) = Offset(start + x * plot, centerY - 6.dp.toPx())
+            down(0, at(0.4f))
+            down(1, at(0.6f))
+            moveTo(1, at(0.8f))
+            up(1)
+            up(0)
+        }
+        chart.assert(hasStateDescription("Zoom 200%"))
+        chart.performTouchInput {
+            val mid = Offset(centerX + 21.dp.toPx(), centerY - 6.dp.toPx())
+            click(mid)
+        }
+        chart.assert(hasContentDescription("Selected: 3", substring = true))
+        chart.performTouchInput {
+            down(Offset(centerX + 21.dp.toPx(), centerY - 6.dp.toPx()))
+            moveTo(Offset(width - 16.dp.toPx(), centerY))
+            up()
+        }
+        chart.assert(hasContentDescription("Selected: 4", substring = true))
+        chart.performTouchInput {
+            down(Offset(centerX, height * 0.8f))
+            moveTo(Offset(width * 0.8f, height * 0.8f))
+            up()
+        }
+        chart.assert(hasContentDescription("Selected: 4", substring = true))
+        composeRule.onNodeWithTag("jump_to_entry").performClick()
+        composeRule.onNodeWithTag("entry_row_${ids[3]}").assertIsDisplayed()
+    }
+
+    @Test
+    fun searchesRespectScopeAndCategoryChipsCanBeCombined() {
+        waitForLaunchFocus()
+        val db = TapstampDatabase.getInstance(ApplicationProvider.getApplicationContext())
+        val now = System.currentTimeMillis()
+        val other = runBlocking { db.categoryDao().insert(CategoryEntity(name = "Walking")) }
+        val (number, note, old) = runBlocking {
+            val dao = db.logEntryDao()
+            Triple(
+                dao.insert(LogEntryEntity(value = 12345.0, startTimestampMillis = now)),
+                dao.insert(LogEntryEntity(value = null, text = "Coffee 休息", categoryId = other, startTimestampMillis = now)),
+                dao.insert(LogEntryEntity(value = null, text = "Coffee yesterday", categoryId = other, startTimestampMillis = now - 172800000L)),
+            )
+        }
+        composeRule.waitUntil(5000) {
+            composeRule.onAllNodes(hasText("Walking · 2")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("category_chip_$other").assertIsNotSelected().performClick()
+        composeRule.waitUntil(5000) {
+            composeRule.onAllNodes(hasContentDescription("2 points", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("category_chip_1").assertIsSelected()
+        composeRule.onNodeWithTag("category_chip_$other").assertIsSelected()
+        val list = composeRule.onNodeWithTag("dashboard_lazy_list")
+        list.performScrollToNode(hasTestTag("entries_search"))
+        composeRule.onNodeWithTag("entries_search").performClick()
+        val query = composeRule.onNodeWithTag("entries_query")
+        query.assertIsFocused().performTextInput("coffee")
+        composeRule.onNodeWithTag("entry_row_$note").assertIsDisplayed()
+        composeRule.onNodeWithTag("entry_row_$number").assertDoesNotExist()
+        composeRule.onNodeWithTag("entry_row_$old").assertDoesNotExist()
+        query.performTextReplacement("12,345")
+        composeRule.onNodeWithTag("entry_row_$number").assertIsDisplayed()
+        composeRule.onNodeWithTag("entry_row_$note").assertDoesNotExist()
+        composeRule.onNodeWithTag("global_search").performClick()
+        composeRule.onNodeWithTag("global_query").assertIsFocused().performTextInput("yesterday")
+        composeRule.waitUntil(5000) {
+            composeRule.onAllNodesWithTag("entry_row_$old").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("entry_row_$note").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag("delete_entry_$old").performClick()
+        composeRule.onNodeWithTag("confirm_delete_entry").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.onNodeWithTag("entry_row_$old").assertIsDisplayed()
     }
 }

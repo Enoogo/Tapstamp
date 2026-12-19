@@ -6,12 +6,15 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.enoogo.tapstamp.domain.NumberFormatter
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 enum class Option(keyName: String, val default: Boolean) {
+    KEYBOARD_ON_RETURN("keyboard_on_return", false),
+    CONFIRM_ENTRY_DELETE("confirm_entry_deletion", true),
     NUMBER_KEYBOARD("number_keyboard", true),
     CATEGORY_FOCUS("category_focus", false),
     SCIENTIFIC("scientific", true),
@@ -23,6 +26,8 @@ enum class Option(keyName: String, val default: Boolean) {
 }
 
 data class DisplayOptions(
+    val keyboardOnReturn: Boolean = false,
+    val confirmEntryDelete: Boolean = true,
     val numberKeyboard: Boolean = true,
     val categoryFocus: Boolean = false,
     val confirmDelete: Boolean = true,
@@ -41,8 +46,10 @@ interface ActiveCategoryStore {
     val allowText: Flow<Boolean>
     suspend fun setAllowText(enabled: Boolean)
 
-    val activeCategoryId: Flow<Long?>
-    suspend fun setActiveCategoryId(categoryId: Long)
+    // Selection order matters. The last selected category receives new entries.
+    val selectedIds: Flow<List<Long>>
+    suspend fun updateSelection(transform: (List<Long>) -> List<Long>)
+    suspend fun setActiveCategoryId(categoryId: Long) = updateSelection { listOf(categoryId) }
 }
 
 private val Context.activeCategoryDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -77,6 +84,8 @@ class DataStoreActiveCategoryStore(
         DisplayOptions(
             // Follow the previous text-mode behaviour until the user chooses a layout.
             numberKeyboard = prefs[Option.NUMBER_KEYBOARD.key] ?: (prefs[allowTextKey] != true),
+            keyboardOnReturn = read(Option.KEYBOARD_ON_RETURN),
+            confirmEntryDelete = read(Option.CONFIRM_ENTRY_DELETE),
             categoryFocus = read(Option.CATEGORY_FOCUS),
             confirmDelete = read(Option.CONFIRM_DELETE),
             numbers = NumberFormatter(
@@ -93,13 +102,18 @@ class DataStoreActiveCategoryStore(
 
     private val key = longPreferencesKey("last_active_category_id")
 
-    override val activeCategoryId: Flow<Long?> = context.activeCategoryDataStore.data.map { prefs ->
-        prefs[key]
-    }
+    private val selectionKey = stringPreferencesKey("selected_categories")
 
-    override suspend fun setActiveCategoryId(categoryId: Long) {
+    private fun selection(prefs: Preferences): List<Long> =
+        prefs[selectionKey]?.split(',')?.mapNotNull(String::toLongOrNull) ?: listOfNotNull(prefs[key])
+
+    override val selectedIds = context.activeCategoryDataStore.data.map(::selection)
+
+    override suspend fun updateSelection(transform: (List<Long>) -> List<Long>) {
         context.activeCategoryDataStore.edit { prefs ->
-            prefs[key] = categoryId
+            val ids = transform(selection(prefs)).distinct()
+            prefs[key] = ids.last()
+            prefs[selectionKey] = ids.joinToString(",")
         }
     }
 }

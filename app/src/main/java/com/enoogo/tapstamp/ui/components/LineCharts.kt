@@ -2,8 +2,6 @@ package com.enoogo.tapstamp.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,16 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.ShowChart
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -37,9 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,13 +47,13 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -70,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toIntSize
 import com.enoogo.tapstamp.R
 import com.enoogo.tapstamp.domain.BucketAggregation
 import com.enoogo.tapstamp.domain.NumberFormatter
@@ -77,28 +69,25 @@ import com.enoogo.tapstamp.domain.RateChartPoint
 import com.enoogo.tapstamp.domain.RateStatus
 import com.enoogo.tapstamp.domain.Timeframe
 import com.enoogo.tapstamp.domain.ValueChartPoint
+import com.enoogo.tapstamp.ui.ChartCategory
 import com.enoogo.tapstamp.ui.LocalNumbers
 import com.enoogo.tapstamp.ui.theme.LocalPulseChartColors
 import com.enoogo.tapstamp.ui.theme.NumericCaptionStyle
 import com.enoogo.tapstamp.ui.theme.NumericReadoutStyle
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun ValuesLineChartCard(
     points: List<ValueChartPoint>,
     xTicks: List<Pair<Float, String>>,
+    categories: Map<Long, ChartCategory>,
     timeframe: Timeframe,
     aggregation: BucketAggregation,
+    onJump: (Long) -> Unit,
     onAggregationChange: (BucketAggregation) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val chartColors = LocalPulseChartColors.current
-    val numbers = LocalNumbers.current
-    val fractions = remember(points) { points.map { it.xFraction } }
-    val notes = remember(points) { points.map { if (it.value == null) it.detailTitle else null } }
-    val hasNotes = notes.any { it != null }
-    var selectedIdx by remember(points) { mutableIntStateOf(points.lastIndex) }
-
     ElevatedCard(
         modifier = modifier
             .fillMaxWidth()
@@ -130,7 +119,7 @@ fun ValuesLineChartCard(
                         color = MaterialTheme.colorScheme.primaryContainer,
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ShowChart,
+                            painter = painterResource(R.drawable.ic_show_chart),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier
@@ -179,138 +168,18 @@ fun ValuesLineChartCard(
                     message = "No values recorded in this timeframe yet.",
                 )
             } else {
-                val activePoint = points.getOrNull(selectedIdx) ?: points.last()
-                SelectedPointBanner(
-                    title = activePoint.detailTitle,
-                    subtitle = activePoint.detailSubtitle,
-                    selectedIndex = selectedIdx,
-                    pointCount = if (hasNotes) points.size else 0,
-                    onSelect = { selectedIdx = it },
-                    accentColor = chartColors.valueLine,
-                )
-
-                val textMeasurer = rememberTextMeasurer()
-                val (minY, maxY) = remember(points) {
+                val range = remember(points) {
                     computeNumericRange(points.mapNotNull { it.value }, includeZeroIfNear = false)
                 }
-                val axisWidth = rememberAxisWidth(numbers, minY, maxY, textMeasurer, 56)
-                val surfaceDotBorder = MaterialTheme.colorScheme.surfaceContainerLow
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (hasNotes) 242.dp else 210.dp)
-                        .testTag("values_line_canvas")
-                        .semantics {
-                            contentDescription = "Recorded values line chart with ${points.size} points. Selected: ${activePoint.detailTitle}"
-                        }
-                        .pointerInput(points, axisWidth) {
-                            detectTapGestures { offset ->
-                                selectedIdx = findNearestPointIndex(
-                                    touchX = offset.x,
-                                    width = size.width.toFloat() - 14.dp.toPx(),
-                                    leftPad = axisWidth.coerceAtMost(size.width * 0.4f),
-                                    fractions = fractions,
-                                )
-                            }
-                        }
-                        .pointerInput(points, axisWidth) {
-                            detectHorizontalDragGestures { change, _ ->
-                                change.consume()
-                                selectedIdx = findNearestPointIndex(
-                                    touchX = change.position.x,
-                                    width = size.width.toFloat() - 14.dp.toPx(),
-                                    leftPad = axisWidth.coerceAtMost(size.width * 0.4f),
-                                    fractions = fractions,
-                                )
-                            }
-                        },
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val leftPad = axisWidth.coerceAtMost(size.width * 0.4f)
-                        val rightPad = 14.dp.toPx()
-                        val topPad = if (hasNotes) 32.dp.toPx() + 16.sp.toPx() else 14.dp.toPx()
-                        val bottomPad = 26.dp.toPx()
-                        val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
-                        val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
-
-                        if (hasNotes) {
-                            drawNoteLabels(
-                                fractions, notes, selectedIdx, leftPad, plotW, topPad,
-                                chartColors.valueLine, textMeasurer,
-                            )
-                        }
-                        if (points.any { it.value != null }) drawHorizontalGridAndYAxis(
-                            numbers = numbers,
-                            minY = minY,
-                            maxY = maxY,
-                            leftPad = leftPad,
-                            topPad = topPad,
-                            plotW = plotW,
-                            plotH = plotH,
-                            gridColor = chartColors.gridLine,
-                            labelColor = chartColors.axisText,
-                            textMeasurer = textMeasurer,
-                        )
-
-                        drawXAxisTicks(
-                            ticks = xTicks,
-                            leftPad = leftPad,
-                            plotW = plotW,
-                            baselineY = topPad + plotH + 6.dp.toPx(),
-                            labelColor = chartColors.axisText,
-                            textMeasurer = textMeasurer,
-                        )
-
-                        val coords = points.map { pt ->
-                            val value = pt.value ?: return@map null
-                            val x = leftPad + pt.xFraction * plotW
-                            val yNorm = ((value - minY) / (maxY - minY)).toFloat().coerceIn(0f, 1f)
-                            Offset(x, topPad + plotH * (1f - yNorm))
-                        }
-                        drawSeries(coords, topPad, topPad + plotH, topPad + plotH,
-                            chartColors.valueLine, chartColors.valueFillTop)
-                        if (coords.size == 1 && !hasNotes) {
-                            val only = requireNotNull(coords.first())
-                            drawLine(
-                                color = chartColors.valueLine.copy(alpha = 0.35f),
-                                start = Offset(leftPad, only.y),
-                                end = Offset(leftPad + plotW, only.y),
-                                strokeWidth = 1.5.dp.toPx(),
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
-                            )
-                        }
-
-                        coords.forEachIndexed { idx, center ->
-                            if (center == null) return@forEachIndexed
-                            val isSelected = idx == selectedIdx
-                            if (isSelected) {
-                                drawLine(
-                                    color = chartColors.valueLine.copy(alpha = 0.35f),
-                                    start = Offset(center.x, topPad),
-                                    end = Offset(center.x, topPad + plotH),
-                                    strokeWidth = 1.2.dp.toPx(),
-                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)),
-                                )
-                                drawCircle(
-                                    color = chartColors.valueLine.copy(alpha = 0.22f),
-                                    radius = 10.dp.toPx(),
-                                    center = center,
-                                )
-                            }
-                            drawCircle(
-                                color = surfaceDotBorder,
-                                radius = if (isSelected) 6.dp.toPx() else 4.5.dp.toPx(),
-                                center = center,
-                            )
-                            drawCircle(
-                                color = chartColors.valueLine,
-                                radius = if (isSelected) 4.2.dp.toPx() else 3.dp.toPx(),
-                                center = center,
-                            )
-                        }
+                val series = remember(points) {
+                    points.map { point ->
+                        PlotPoint(point.xFraction, point.value?.let { heightFraction(it, range) },
+                            point.categoryId, point.detailTitle, point.detailSubtitle, point.label,
+                            entryId = point.entryId)
                     }
                 }
+                InteractivePlot(series, xTicks, range, categories,
+                    "Recorded values line chart with ${points.size} points", onJump)
             }
         }
     }
@@ -320,21 +189,16 @@ fun ValuesLineChartCard(
 fun RateOfChangeChartCard(
     points: List<RateChartPoint>,
     xTicks: List<Pair<Float, String>>,
+    categories: Map<Long, ChartCategory>,
     modifier: Modifier = Modifier,
 ) {
     val chartColors = LocalPulseChartColors.current
-    val numbers = LocalNumbers.current
     val validRates = remember(points) {
         points.mapNotNull { (it.rateStatus as? RateStatus.Valid)?.ratePerMinute }
     }
     val hasInvalidIntervals = remember(points) {
         points.any { it.rateStatus is RateStatus.InvalidInterval }
     }
-    val fractions = remember(points) { points.map { it.xFraction } }
-    val notes = remember(points) { points.map { if (it.value == null) it.detailTitle else null } }
-    val hasNotes = notes.any { it != null }
-    var selectedIdx by remember(points) { mutableIntStateOf(points.lastIndex) }
-
     ElevatedCard(
         modifier = modifier
             .fillMaxWidth()
@@ -366,7 +230,7 @@ fun RateOfChangeChartCard(
                         color = MaterialTheme.colorScheme.tertiaryContainer,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Speed,
+                            painter = painterResource(R.drawable.ic_speed),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier
@@ -389,11 +253,9 @@ fun RateOfChangeChartCard(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                LegendPill(
-                    color = chartColors.rateLine,
-                    filled = true,
-                    text = "Valid rate (${validRates.size})",
-                )
+                if (categories.size == 1) {
+                    LegendPill(chartColors.rateLine, true, "Valid rate (${validRates.size})")
+                }
                 if (points.any { it.rateStatus == RateStatus.Baseline }) {
                     LegendPill(
                         color = chartColors.baselineBadge,
@@ -415,194 +277,169 @@ fun RateOfChangeChartCard(
                     message = "Log at least two readings with elapsed time to plot growth per minute.",
                 )
             } else {
-                val activePoint = points.getOrNull(selectedIdx) ?: points.last()
-                val activeAccent = when (val st = activePoint.rateStatus) {
-                    RateStatus.Text -> chartColors.valueLine
-                    is RateStatus.Baseline -> chartColors.baselineBadge
-                    is RateStatus.InvalidInterval -> chartColors.negativeRate
-                    is RateStatus.Valid -> if (st.ratePerMinute < 0.0) chartColors.negativeRate else chartColors.rateLine
-                }
-
-                SelectedPointBanner(
-                    title = activePoint.detailTitle,
-                    subtitle = activePoint.detailSubtitle,
-                    selectedIndex = selectedIdx,
-                    pointCount = if (hasNotes) points.size else 0,
-                    onSelect = { selectedIdx = it },
-                    accentColor = activeAccent,
-                )
-
-                val textMeasurer = rememberTextMeasurer()
-                val (minY, maxY) = remember(points) {
+                val range = remember(validRates) {
                     computeNumericRange(validRates.ifEmpty { listOf(0.0) }, includeZeroIfNear = true)
                 }
-                val axisWidth = rememberAxisWidth(numbers, minY, maxY, textMeasurer, 60)
-                val surfaceDotBorder = MaterialTheme.colorScheme.surfaceContainerLow
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (hasNotes) 242.dp else 210.dp)
-                        .testTag("rate_line_canvas")
-                        .semantics {
-                            contentDescription = "Rate of change line chart with ${validRates.size} computed intervals. Selected: ${activePoint.detailTitle}"
+                val series = remember(points) {
+                    points.map { point ->
+                        val value = when (val status = point.rateStatus) {
+                            RateStatus.Text -> null
+                            is RateStatus.Valid -> status.ratePerMinute
+                            else -> 0.0
                         }
-                        .pointerInput(points, axisWidth) {
-                            detectTapGestures { offset ->
-                                selectedIdx = findNearestPointIndex(
-                                    touchX = offset.x,
-                                    width = size.width.toFloat() - 14.dp.toPx(),
-                                    leftPad = axisWidth.coerceAtMost(size.width * 0.4f),
-                                    fractions = fractions,
-                                )
-                            }
-                        }
-                        .pointerInput(points, axisWidth) {
-                            detectHorizontalDragGestures { change, _ ->
-                                change.consume()
-                                selectedIdx = findNearestPointIndex(
-                                    touchX = change.position.x,
-                                    width = size.width.toFloat() - 14.dp.toPx(),
-                                    leftPad = axisWidth.coerceAtMost(size.width * 0.4f),
-                                    fractions = fractions,
-                                )
-                            }
-                        },
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val leftPad = axisWidth.coerceAtMost(size.width * 0.4f)
-                        val rightPad = 14.dp.toPx()
-                        val topPad = if (hasNotes) 32.dp.toPx() + 16.sp.toPx() else 14.dp.toPx()
-                        val bottomPad = 26.dp.toPx()
-                        val plotW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
-                        val plotH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
-
-                        if (hasNotes) {
-                            drawNoteLabels(
-                                fractions, notes, selectedIdx, leftPad, plotW, topPad,
-                                chartColors.valueLine, textMeasurer,
-                            )
-                        }
-                        if (points.any { it.value != null }) drawHorizontalGridAndYAxis(
-                            numbers = numbers,
-                            minY = minY,
-                            maxY = maxY,
-                            leftPad = leftPad,
-                            topPad = topPad,
-                            plotW = plotW,
-                            plotH = plotH,
-                            gridColor = chartColors.gridLine,
-                            labelColor = chartColors.axisText,
-                            textMeasurer = textMeasurer,
-                        )
-
-                        drawXAxisTicks(
-                            ticks = xTicks,
-                            leftPad = leftPad,
-                            plotW = plotW,
-                            baselineY = topPad + plotH + 6.dp.toPx(),
-                            labelColor = chartColors.axisText,
-                            textMeasurer = textMeasurer,
-                        )
-
-                        // Draw zero reference line
-                        val zeroY = if (0.0 in minY..maxY) {
-                            val yNorm = ((0.0 - minY) / (maxY - minY)).toFloat().coerceIn(0f, 1f)
-                            topPad + plotH * (1f - yNorm)
-                        } else {
-                            topPad + plotH / 2f
-                        }
-
-                        if (points.any { it.value != null } && 0.0 in minY..maxY) {
-                            drawLine(
-                                color = chartColors.zeroLine,
-                                start = Offset(leftPad, zeroY),
-                                end = Offset(leftPad + plotW, zeroY),
-                                strokeWidth = 1.4.dp.toPx(),
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f)),
-                            )
-                        }
-
-                        val coords = points.map { pt ->
-                            val rate = (pt.rateStatus as? RateStatus.Valid)?.ratePerMinute ?: return@map null
-                            val x = leftPad + pt.xFraction * plotW
-                            val yNorm = ((rate - minY) / (maxY - minY)).toFloat().coerceIn(0f, 1f)
-                            Offset(x, topPad + plotH * (1f - yNorm))
-                        }
-                        drawSeries(coords, topPad, topPad + plotH, zeroY,
-                            chartColors.rateLine, chartColors.rateFillTop)
-                        points.forEachIndexed { idx, pt ->
-                            if (pt.rateStatus == RateStatus.Text) return@forEachIndexed
-                            val center = coords[idx] ?: Offset(leftPad + pt.xFraction * plotW, zeroY)
-                            val isSelected = idx == selectedIdx
-                            if (isSelected) {
-                                drawLine(
-                                    color = activeAccent.copy(alpha = 0.35f),
-                                    start = Offset(center.x, topPad),
-                                    end = Offset(center.x, topPad + plotH),
-                                    strokeWidth = 1.2.dp.toPx(),
-                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)),
-                                )
-                                drawCircle(
-                                    color = activeAccent.copy(alpha = 0.22f),
-                                    radius = 10.dp.toPx(),
-                                    center = center,
-                                )
-                            }
-
-                            when (val st = pt.rateStatus) {
-                                RateStatus.Text -> Unit
-                                is RateStatus.Baseline -> {
-                                    // Hollow marker on baseline
-                                    drawCircle(
-                                        color = surfaceDotBorder,
-                                        radius = if (isSelected) 5.5.dp.toPx() else 4.2.dp.toPx(),
-                                        center = center,
-                                    )
-                                    drawCircle(
-                                        color = chartColors.baselineBadge,
-                                        radius = if (isSelected) 5.5.dp.toPx() else 4.2.dp.toPx(),
-                                        center = center,
-                                        style = Stroke(width = 2.dp.toPx()),
-                                    )
-                                }
-                                is RateStatus.InvalidInterval -> {
-                                    // Hollow warning ring for Δt <= 0
-                                    drawCircle(
-                                        color = surfaceDotBorder,
-                                        radius = if (isSelected) 5.5.dp.toPx() else 4.2.dp.toPx(),
-                                        center = center,
-                                    )
-                                    drawCircle(
-                                        color = chartColors.negativeRate,
-                                        radius = if (isSelected) 5.5.dp.toPx() else 4.2.dp.toPx(),
-                                        center = center,
-                                        style = Stroke(width = 2.dp.toPx()),
-                                    )
-                                }
-                                is RateStatus.Valid -> {
-                                    val nodeColor = if (st.ratePerMinute < 0.0) {
-                                        chartColors.negativeRate
-                                    } else {
-                                        chartColors.rateLine
-                                    }
-                                    drawCircle(
-                                        color = surfaceDotBorder,
-                                        radius = if (isSelected) 6.dp.toPx() else 4.5.dp.toPx(),
-                                        center = center,
-                                    )
-                                    drawCircle(
-                                        color = nodeColor,
-                                        radius = if (isSelected) 4.2.dp.toPx() else 3.dp.toPx(),
-                                        center = center,
-                                    )
-                                }
-                            }
-                        }
+                        PlotPoint(point.xFraction, value?.let { heightFraction(it, range) },
+                            point.categoryId, point.detailTitle, point.detailSubtitle, point.label, point.rateStatus)
                     }
                 }
+                InteractivePlot(series, xTicks, range, categories,
+                    "Rate of change line chart with ${validRates.size} computed intervals")
             }
         }
+    }
+}
+
+internal data class PlotPoint(
+    val x: Float,
+    val y: Float?,
+    val categoryId: Long,
+    val title: String,
+    val subtitle: String,
+    val label: String,
+    val status: RateStatus? = null,
+    val entryId: Long? = null,
+) {
+    val hollow get() = status == RateStatus.Baseline || status is RateStatus.InvalidInterval
+}
+
+private fun heightFraction(value: Double, range: Pair<Double, Double>): Float =
+    1f - ((value - range.first) / (range.second - range.first)).toFloat().coerceIn(0f, 1f)
+
+@Composable
+private fun InteractivePlot(
+    points: List<PlotPoint>,
+    ticks: List<Pair<Float, String>>,
+    range: Pair<Double, Double>,
+    categories: Map<Long, ChartCategory>,
+    description: String,
+    onJump: ((Long) -> Unit)? = null,
+) {
+    val rates = onJump == null
+    val colors = LocalPulseChartColors.current
+    val line = if (rates) colors.rateLine else colors.valueLine
+    val fill = if (rates) colors.rateFillTop else colors.valueFillTop
+    val multi = categories.size > 1
+    fun lineColor(id: Long) = if (multi) categories[id]?.color ?: line else line
+    fun markerColor(point: PlotPoint): Color {
+        if (multi) return lineColor(point.categoryId)
+        return when (val status = point.status) {
+            RateStatus.Baseline -> colors.baselineBadge
+            is RateStatus.InvalidInterval -> colors.negativeRate
+            is RateStatus.Valid -> if (status.ratePerMinute < 0) colors.negativeRate else line
+            else -> line
+        }
+    }
+    val groups = remember(points) { points.indices.groupBy { points[it].categoryId } }
+    val notes = remember(points) { points.map { if (it.y == null) it.title else null } }
+    val hasNotes = notes.any { it != null }
+    // Restoring a LazyColumn item must not apply the old zoom to a different dataset.
+    val dataKey = remember(points) { points.hashCode() }
+    val selection = androidx.compose.runtime.key(dataKey) {
+        rememberSaveable(saver = ChartSelection.Saver) { ChartSelection(points.lastIndex) }
+    }
+    val selected = selection.selected.coerceIn(points.indices)
+    val active = points[selected]
+    if (multi) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            categories.values.forEach { LegendPill(it.color, true, it.name) }
+        }
+    }
+    SelectedPointBanner(
+        title = active.title,
+        subtitle = active.subtitle,
+        category = if (multi) categories[active.categoryId]?.name else null,
+        selectedIndex = selected,
+        pointCount = points.size,
+        onSelect = {
+            selection.selected = it
+            selection.window = selection.window.reveal(points[it].x)
+        },
+        accentColor = markerColor(active),
+        onJump = if (onJump != null && active.entryId != null) ({ onJump(active.entryId) }) else null,
+    )
+
+    val numbers = LocalNumbers.current
+    val measurer = rememberTextMeasurer()
+    val (minY, maxY) = range
+    val axis = rememberAxisWidth(numbers, minY, maxY, measurer, if (rates) 60 else 56)
+    val surface = MaterialTheme.colorScheme.surfaceContainerLow
+    val hasValues = points.any { it.y != null }
+    val zero = if (rates) heightFraction(0.0, range) else 1f
+    val tag = if (rates) "rate_line_canvas" else "values_line_canvas"
+    Canvas(
+        Modifier.fillMaxWidth().height(if (hasNotes) 242.dp else 210.dp)
+            .testTag(tag)
+            .semantics {
+                contentDescription = "$description. Selected: ${active.title}"
+                stateDescription = "Zoom ${(selection.window.scale * 100).roundToInt()}%"
+            }
+            .chartGestures(selection, axis, points, hasNotes),
+    ) {
+        val plot = PlotArea(size.toIntSize(), this, axis, hasNotes)
+        val window = selection.window
+        val xs = points.map { window.screen(it.x) }
+        val coords = points.mapIndexed { i, p -> plot.at(xs[i], p.y) }
+        val bottom = plot.top + plot.height
+        val baseline = plot.at(0f, zero).y
+        if (hasNotes) {
+            drawNoteLabels(xs, notes, selected, plot.left, plot.width, plot.top,
+                { markerColor(points[it]) }, measurer)
+        }
+        if (hasValues) {
+            drawHorizontalGridAndYAxis(numbers, minY, maxY, plot.left, plot.top, plot.width, plot.height,
+                colors.gridLine, colors.axisText, measurer)
+        }
+        // A zoomed window may contain none of the original three time ticks.
+        val shownTicks = if (window.scale == 1f) ticks else {
+            val visible = points.indices.filter { xs[it] in 0f..1f }
+            if (visible.isEmpty()) emptyList() else listOf(visible.first(), visible[visible.size / 2], visible.last())
+                .distinct().map { xs[it] to points[it].label }
+        }
+        drawXAxisTicks(shownTicks, plot.left, plot.width, bottom + 6.dp.toPx(), colors.axisText, measurer)
+
+        if (hasValues && (rates || points.size == 1)) {
+            val y = if (rates) baseline else coords.first().y
+            drawLine(if (rates) colors.zeroLine else line.copy(alpha = 0.35f),
+                Offset(plot.left, y), Offset(plot.left + plot.width, y), 1.4.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f)))
+        }
+        clipRect(left = plot.left, right = plot.left + plot.width) {
+            for ((id, indices) in groups) {
+                val path = indices.map { i ->
+                    coords[i].takeUnless { points[i].hollow || points[i].y == null }
+                }
+                val stroke = lineColor(id)
+                drawSeries(path, plot.top, bottom, baseline, stroke, if (multi) stroke.copy(alpha = 0.09f) else fill)
+            }
+        }
+        fun drawMarker(i: Int) {
+            if (xs[i] !in -0.0001f..1.0001f) return
+            val point = points[i]
+            val center = coords[i]
+            val accent = markerColor(point)
+            val chosen = i == selected
+            if (chosen) {
+                drawLine(accent.copy(alpha = 0.55f), Offset(center.x, plot.top), Offset(center.x, bottom),
+                    1.3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+            }
+            if (point.y == null) return
+            if (chosen) drawCircle(accent.copy(alpha = 0.22f), 10.dp.toPx(), center)
+            val radius = if (chosen) 6.dp.toPx() else 4.5.dp.toPx()
+            drawCircle(surface, radius, center)
+            if (point.hollow) drawCircle(accent, radius, center, style = Stroke(width = 2.dp.toPx()))
+            else drawCircle(accent, radius - 1.5.dp.toPx(), center)
+        }
+        for (i in points.indices) if (i != selected) drawMarker(i)
+        drawMarker(selected)
     }
 }
 
@@ -618,7 +455,13 @@ private fun androidx.compose.foundation.layout.RowScope.ChartHeading(title: Stri
             onDismissRequest = { showInfo = false },
             icon = { Icon(painterResource(R.drawable.ic_info), null) },
             title = { Text(title) },
-            text = { Text(description) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(description)
+                    Text("Pinch to zoom horizontally. Swipe to pan. Tap a point to inspect it, then drag from that point to change the selection.")
+                    if (tag == "values_info") Text("The down arrow jumps to the entry. For a group, it opens the most recent entry in that group.")
+                }
+            },
             confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Close") } },
         )
     }
@@ -628,6 +471,8 @@ private fun androidx.compose.foundation.layout.RowScope.ChartHeading(title: Stri
 private fun SelectedPointBanner(
     title: String,
     subtitle: String,
+    category: String?,
+    onJump: (() -> Unit)?,
     selectedIndex: Int,
     pointCount: Int,
     onSelect: (Int) -> Unit,
@@ -638,41 +483,54 @@ private fun SelectedPointBanner(
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(accentColor),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = NumericReadoutStyle,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = if (LocalNumbers.current.wrap) Int.MAX_VALUE else 1,
-                    overflow = TextOverflow.Ellipsis,
+        Column {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(accentColor),
                 )
-                Text(
-                    text = subtitle,
-                    style = NumericCaptionStyle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = if (LocalNumbers.current.wrap) Int.MAX_VALUE else 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            // Also reach points with identical or very closely spaced timestamps.
-            if (pointCount > 1) {
-                Row {
-                    IconButton(onClick = { onSelect(selectedIndex - 1) }, enabled = selectedIndex > 0) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(R.string.previous_point))
+                Column(modifier = Modifier.weight(1f)) {
+                    if (category != null) Text(category, color = accentColor, style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = title,
+                        style = NumericReadoutStyle,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = if (LocalNumbers.current.wrap) Int.MAX_VALUE else 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = NumericCaptionStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (LocalNumbers.current.wrap) Int.MAX_VALUE else 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (onJump != null) {
+                    IconButton(onClick = onJump, modifier = Modifier.testTag("jump_to_entry")) {
+                        Icon(painterResource(R.drawable.ic_arrow_downward), "Jump to logged entry",
+                            tint = MaterialTheme.colorScheme.primary)
                     }
+                }
+            }
+            // Keep the full width for the reading and timestamp on narrow screens.
+            if (pointCount > 1) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center) {
+                    IconButton(onClick = { onSelect(selectedIndex - 1) }, enabled = selectedIndex > 0) {
+                        Icon(painterResource(R.drawable.ic_keyboard_arrow_left), stringResource(R.string.previous_point))
+                    }
+                    Text("${selectedIndex + 1} / $pointCount", style = NumericCaptionStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     IconButton(onClick = { onSelect(selectedIndex + 1) }, enabled = selectedIndex < pointCount - 1) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, stringResource(R.string.next_point))
+                        Icon(painterResource(R.drawable.ic_keyboard_arrow_right), stringResource(R.string.next_point))
                     }
                 }
             }
@@ -728,7 +586,7 @@ private fun ChartEmptyPlaceholder(message: String) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Timeline,
+                painter = painterResource(R.drawable.ic_timeline),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.size(30.dp),
@@ -795,17 +653,21 @@ private fun DrawScope.drawNoteLabels(
     leftPad: Float,
     plotW: Float,
     topPad: Float,
-    color: Color,
+    pointColor: (Int) -> Color,
     measurer: TextMeasurer,
 ) {
     val xs = fractions.map { leftPad + it * plotW }
-    val style = NumericCaptionStyle.copy(color = color, fontSize = 12.sp)
     val gap = 2.dp.toPx()
     val height = topPad - 20.dp.toPx()
     notes.forEachIndexed { index, text ->
         if (text == null) return@forEachIndexed
         val x = xs[index]
-        val (left, right) = noteBounds(xs, index, size.width)
+        if (fractions[index] !in -0.0001f..1.0001f) return@forEachIndexed
+        val color = pointColor(index)
+        val style = NumericCaptionStyle.copy(color = color, fontSize = 12.sp)
+        val (l, r) = noteBounds(xs, index, size.width)
+        val left = l.coerceAtLeast(0f)
+        val right = r.coerceAtMost(size.width)
         val width = (right - left - 2 * gap).coerceAtMost(124.dp.toPx())
         val active = index == selected
         // A small time tick remains visible even when a glyph cannot fit.
@@ -967,24 +829,4 @@ private fun DrawScope.drawXAxisTicks(
             lastRightEdge = clampedX + measured.size.width
         }
     }
-}
-
-private fun findNearestPointIndex(
-    touchX: Float,
-    width: Float,
-    leftPad: Float,
-    fractions: List<Float>,
-): Int {
-    if (fractions.isEmpty()) return -1
-    val touchFraction = ((touchX - leftPad) / (width - leftPad).coerceAtLeast(1f)).coerceIn(0f, 1f)
-    var bestIdx = 0
-    var bestDist = Float.MAX_VALUE
-    fractions.forEachIndexed { idx, frac ->
-        val dist = abs(frac - touchFraction)
-        if (dist < bestDist) {
-            bestDist = dist
-            bestIdx = idx
-        }
-    }
-    return bestIdx
 }

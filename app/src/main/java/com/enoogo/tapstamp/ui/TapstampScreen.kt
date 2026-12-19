@@ -3,12 +3,15 @@ package com.enoogo.tapstamp.ui
 import android.Manifest
 import android.content.Context
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,26 +41,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.CalendarToday
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FiberManualRecord
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.TableChart
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
@@ -67,6 +50,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,20 +78,23 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -115,6 +102,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -134,6 +122,8 @@ import com.enoogo.tapstamp.data.LogEntryEntity
 import com.enoogo.tapstamp.data.Option
 import com.enoogo.tapstamp.data.locationGranted
 import com.enoogo.tapstamp.domain.EnrichedLogEntry
+import com.enoogo.tapstamp.domain.EntrySearch
+import com.enoogo.tapstamp.domain.LogAnalyticsEngine
 import com.enoogo.tapstamp.domain.PeriodSummary
 import com.enoogo.tapstamp.domain.RateStatus
 import com.enoogo.tapstamp.domain.Timeframe
@@ -189,6 +179,29 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
     var categoryPendingDelete by remember { mutableStateOf<CategoryEntity?>(null) }
     var exportPeriodOnly by rememberSaveable { mutableStateOf(false) }
 
+    var pendingDeleteId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var globalQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    var localQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    var focusSearch by remember { mutableStateOf(false) }
+    var returning by remember { mutableStateOf(false) }
+    var resumeKeyboard by remember { mutableStateOf(false) }
+    var jumpTarget by remember { mutableStateOf<Long?>(null) }
+    var highlightedId by remember { mutableStateOf<Long?>(null) }
+    val highlight = remember { Animatable(0f) }
+    val selected = uiState.selectedCategories
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val chartCategories = remember(selected, dark) { buildChartCategories(selected, dark) }
+    val categoryNames = remember(uiState.categories) { uiState.categories.associate { it.id to it.name } }
+    val global = globalQuery != null
+    val periodEntries = uiState.analytics.enrichedEntries
+    val numbers = uiState.options.numbers
+
+    fun closeSearch() {
+        inputFocus.dismiss()
+        focusSearch = false
+        if (global) globalQuery = null else localQuery = null
+    }
+
     val requestLocation = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
@@ -199,8 +212,18 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
             scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.location_denied)) }
         }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.cancelLocations() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        returning = true
+        viewModel.cancelLocations()
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (returning && uiState.options.keyboardOnReturn && !showSettingsSheet && !showExportSheet &&
+            !showClearAllDialog && !showClearCategoryDialog && !showCategories && !showAbout &&
+            pendingDeleteId == null && editingId == null && infoId == null
+        ) {
+            resumeKeyboard = true
+        }
+        returning = false
         if (uiState.recordLocation && !context.locationGranted()) viewModel.setRecordLocation(false)
     }
     LaunchedEffect(uiState.recordLocation) {
@@ -319,29 +342,49 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
         return
     }
 
+    BackHandler(enabled = global || localQuery != null, onBack = ::closeSearch)
+    fun requestDelete(entry: LogEntryEntity) {
+        if (uiState.options.confirmEntryDelete) pendingDeleteId = entry.id else handleDeleteEntry(entry)
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize().imePadding().then(inputFocus.container),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState, modifier = Modifier.navigationBarsPadding()) },
         topBar = {
-            TopAppBar(
+            if (global) {
+                TopAppBar(
+                    title = {
+                        Box(Modifier.padding(end = 16.dp)) {
+                            EntrySearchField(globalQuery.orEmpty(), { globalQuery = it }, true, inputFocus,
+                                focusSearch, { focusSearch = false }, ::closeSearch)
+                        }
+                    },
+                )
+            } else TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
                 navigationIcon = {
                     IconButton(
                         onClick = { inputFocus.dismiss(); showAbout = true },
                         modifier = Modifier.padding(start = 8.dp).testTag("about_button"),
                     ) {
-                        Image(painterResource(R.drawable.ic_launcher_art), "About Tapstamp", Modifier.size(34.dp).clip(RoundedCornerShape(24)))
+                        TapstampMark(Modifier.size(34.dp), "About Tapstamp")
                     }
                 },
                 title = { Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge) },
                 actions = {
                     IconButton(
+                        onClick = { inputFocus.dismiss(); globalQuery = ""; focusSearch = true },
+                        modifier = Modifier.testTag("global_search"),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_search), "Search all entries")
+                    }
+                    IconButton(
                         onClick = { inputFocus.dismiss(); showSettingsSheet = true },
                         modifier = Modifier.testTag("settings_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Settings,
+                            painter = painterResource(R.drawable.ic_settings),
                             contentDescription = stringResource(R.string.action_settings),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -357,11 +400,87 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
                 .navigationBarsPadding(),
         ) {
             val isExpanded = maxWidth >= 840.dp
-            val scrolling by remember {
-                derivedStateOf { listState.isScrollInProgress || chartState.isScrollInProgress }
+            // Three controls, followed by three chart items on compact screens.
+            val headerIndex = if (isExpanded) 3 else 6
+            val windowFocused = LocalWindowInfo.current.isWindowFocused
+            LaunchedEffect(resumeKeyboard, windowFocused) {
+                if (!resumeKeyboard || !windowFocused) return@LaunchedEffect
+                if (!global) listState.scrollToItem(if (localQuery == null) 0 else headerIndex)
+                withFrameNanos { }
+                if (global || localQuery != null) focusSearch = true
+                else {
+                    focusRequester.requestFocus()
+                    keyboardController?.show()
+                }
+                resumeKeyboard = false
             }
-            LaunchedEffect(scrolling) {
-                if (scrolling) inputFocus.dismiss()
+            if (global) {
+                val globalList = rememberLazyListState()
+                val all = uiState.allEntries
+                val enriched by produceState(emptyList<EnrichedLogEntry>(), all) {
+                    value = withContext(Dispatchers.Default) { LogAnalyticsEngine.enrichEntries(all).asReversed() }
+                }
+                val query = globalQuery.orEmpty()
+                val matches by produceState(emptyList<EnrichedLogEntry>(), enriched, query, numbers) {
+                    val search = EntrySearch(query, numbers)
+                    value = if (query.isBlank()) enriched else withContext(Dispatchers.Default) {
+                        enriched.filter { search.matches(it.entry) }
+                    }
+                }
+                LaunchedEffect(query) { globalList.scrollToItem(0) }
+                LazyColumn(
+                    state = globalList,
+                    modifier = Modifier.fillMaxSize().testTag("global_results"),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        Text("All categories · All dates · ${numbers.group(matches.size.toString())}",
+                            style = MaterialTheme.typography.titleSmall)
+                    }
+                    if (matches.isEmpty()) item { Text("No matching entries") }
+                    items(matches, key = { it.entry.id }) { item ->
+                        LoggedEntryRowCard(
+                            item, uiState.timeframe,
+                            categoryName = categoryNames[item.entry.categoryId],
+                            global = true,
+                            onInfo = { infoId = item.entry.id },
+                            onEdit = { editingId = item.entry.id },
+                            onDelete = { requestDelete(item.entry) },
+                        )
+                    }
+                }
+                return@BoxWithConstraints
+            }
+
+            val visibleEntries = remember(periodEntries, localQuery, numbers) {
+                val search = EntrySearch(localQuery.orEmpty(), numbers)
+                if (localQuery.isNullOrBlank()) periodEntries.asReversed()
+                else periodEntries.asReversed().filter { search.matches(it.entry) }
+            }
+            LaunchedEffect(jumpTarget, visibleEntries, headerIndex) {
+                val target = jumpTarget ?: return@LaunchedEffect
+                try {
+                    val index = visibleEntries.indexOfFirst { it.entry.id == target }
+                    if (index < 0) return@LaunchedEffect
+                    listState.scrollToItem(headerIndex + 1 + index, -listState.layoutInfo.viewportSize.height / 4)
+                    withFrameNanos { }
+                    highlightedId = target
+                    highlight.snapTo(0f)
+                    highlight.animateTo(1f, tween(160))
+                    highlight.animateTo(0f, tween(850))
+                } finally {
+                    if (jumpTarget == target) {
+                        jumpTarget = null
+                        highlightedId = null
+                    }
+                }
+            }
+            // The IME may scroll a focused search field into view. Only dismiss for user drags.
+            val listDragged by listState.interactionSource.collectIsDraggedAsState()
+            val chartDragged by chartState.interactionSource.collectIsDraggedAsState()
+            LaunchedEffect(listDragged, chartDragged) {
+                if (listDragged || chartDragged) inputFocus.dismiss()
             }
             val gutter = if (isExpanded) 0.dp else 16.dp
             fun LazyListScope.charts() {
@@ -370,6 +489,13 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
                 }
                 item(key = "values_chart") {
                     ValuesLineChartCard(
+                        categories = chartCategories,
+                        onJump = { id ->
+                            inputFocus.dismiss()
+                            localQuery = null
+                            focusSearch = false
+                            jumpTarget = id
+                        },
                         points = uiState.analytics.valueSeries,
                         xTicks = uiState.analytics.valueAxisTicks,
                         timeframe = uiState.timeframe,
@@ -379,6 +505,7 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
                 }
                 item(key = "rate_chart") {
                     RateOfChangeChartCard(
+                        categories = chartCategories,
                         points = uiState.analytics.rateSeries,
                         xTicks = uiState.analytics.rateAxisTicks,
                     )
@@ -404,7 +531,7 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
                                 val enabled = uiState.showKeyboard ?: return@LaunchedEffect
                                 if (launchPending) {
                                     launchPending = false
-                                    if (enabled && !listState.canScrollBackward && !showSettingsSheet) {
+                                    if (enabled && !listState.canScrollBackward && !showSettingsSheet && localQuery == null) {
                                         focusRequester.requestFocus()
                                         keyboardController?.show()
                                     }
@@ -428,9 +555,9 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
                         item(key = "category_strip") {
                             CategorySelectorStrip(
                                 categories = uiState.categories,
-                                activeCategory = uiState.activeCategory,
+                                selected = chartCategories,
                                 countsByCategory = uiState.categoryEntryCounts,
-                                onSelectCategory = viewModel::selectCategory,
+                                onSelectCategory = viewModel::toggleCategory,
                                 onOpenManager = { inputFocus.dismiss(); showCategories = true },
                             )
                         }
@@ -447,27 +574,41 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
                         if (!isExpanded) charts()
                         item(key = "entries_header") {
                             EntriesSectionHeader(
-                                categoryName = uiState.activeCategory?.name,
-                                count = uiState.analytics.enrichedEntries.size,
+                                categoryName = selected.joinToString { it.name },
+                                count = visibleEntries.size,
+                                onSearch = {
+                                    inputFocus.dismiss()
+                                    scope.launch {
+                                        listState.scrollToItem(headerIndex)
+                                        localQuery = ""
+                                        focusSearch = true
+                                    }
+                                },
+                                searchField = if (localQuery == null) null else {
+                                    {
+                                        EntrySearchField(localQuery.orEmpty(), { localQuery = it }, false,
+                                            inputFocus, focusSearch, { focusSearch = false }, ::closeSearch)
+                                    }
+                                },
                             )
                         }
-                        if (uiState.analytics.enrichedEntries.isEmpty()) {
+                        if (visibleEntries.isEmpty()) {
                             item(key = "empty_entries") {
-                                EmptyEntriesCard(
-                                    hasAnyData = (uiState.categoryEntryCounts[uiState.activeCategory?.id] ?: 0) > 0,
-                                )
+                                if (!localQuery.isNullOrBlank()) Text("No matching entries")
+                                else EmptyEntriesCard(hasAnyData = selected.any { (uiState.categoryEntryCounts[it.id] ?: 0) > 0 })
                             }
                         } else {
-                            items(
-                                items = uiState.analytics.enrichedEntries.asReversed(),
-                                key = { it.entry.id },
-                            ) { enriched ->
+                            items(visibleEntries, key = { it.entry.id }) { enriched ->
+                                val category = chartCategories[enriched.entry.categoryId]?.takeIf { selected.size > 1 }
                                 LoggedEntryRowCard(
                                     item = enriched,
                                     timeframe = uiState.timeframe,
+                                    categoryName = category?.name,
+                                    categoryColor = category?.color,
+                                    emphasis = if (highlightedId == enriched.entry.id) highlight.value else 0f,
                                     onInfo = { infoId = enriched.entry.id },
                                     onEdit = { editingId = enriched.entry.id },
-                                    onDelete = { handleDeleteEntry(enriched.entry) },
+                                    onDelete = { requestDelete(enriched.entry) },
                                 )
                             }
                         }
@@ -485,6 +626,28 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
                     ) { charts() }
                 }
             }
+        }
+    }
+
+    pendingDeleteId?.let { id ->
+        uiState.allEntries.find { it.id == id }?.let { entry ->
+            AlertDialog(
+                onDismissRequest = { pendingDeleteId = null },
+                title = { Text("Delete entry?") },
+                text = {
+                    val content = entry.text ?: numbers.full(requireNotNull(entry.value))
+                    Text("${categoryNames[entry.categoryId]} · $content", maxLines = 5, overflow = TextOverflow.Ellipsis)
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { pendingDeleteId = null; handleDeleteEntry(entry) },
+                        modifier = Modifier.testTag("confirm_delete_entry"),
+                    ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeleteId = null }) { Text(stringResource(R.string.cancel)) }
+                },
+            )
         }
     }
 
@@ -550,7 +713,7 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
             modifier = Modifier.testTag("export_sheet"),
         ) {
             ExportBottomSheetContent(
-                categoryName = uiState.activeCategory?.name ?: "General",
+                categoryName = selected.joinToString { it.name },
                 periodLabel = uiState.analytics.bounds.label,
                 periodCount = uiState.analytics.enrichedEntries.size,
                 allCount = uiState.allEntries.size,
@@ -694,7 +857,7 @@ private fun QuickLogInputCard(
                                 modifier = Modifier.testTag("clear_input_button"),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
+                                    painter = painterResource(R.drawable.ic_close),
                                     contentDescription = stringResource(R.string.action_clear_input),
                                 )
                             }
@@ -726,7 +889,7 @@ private fun QuickLogInputCard(
                     ),
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        painter = painterResource(R.drawable.ic_send),
                         contentDescription = stringResource(R.string.action_log_entry),
                     )
                 }
@@ -778,7 +941,7 @@ private fun QuickLogInputCard(
                     ) {
                         if (pendingTimestampMillis != null || lastCategoryValue != null) {
                             Icon(
-                                if (pendingTimestampMillis != null) Icons.Rounded.FiberManualRecord else Icons.Rounded.Schedule,
+                                if (pendingTimestampMillis != null) painterResource(R.drawable.ic_fiber_manual_record) else painterResource(R.drawable.ic_schedule),
                                 contentDescription = null, tint = badgeFg, modifier = Modifier.size(14.dp),
                             )
                             val locked = pendingTimestampMillis != null
@@ -818,7 +981,7 @@ private fun QuickLogInputCard(
 @Composable
 private fun CategorySelectorStrip(
     categories: List<CategoryEntity>,
-    activeCategory: CategoryEntity?,
+    selected: Map<Long, ChartCategory>,
     countsByCategory: Map<Long, Int>,
     onSelectCategory: (Long) -> Unit,
     onOpenManager: () -> Unit,
@@ -845,14 +1008,21 @@ private fun CategorySelectorStrip(
             ) {
                 categories.forEach { cat ->
                     val count = countsByCategory[cat.id] ?: 0
-                    val selected = cat.id == activeCategory?.id
+                    val checked = cat.id in selected
+                    val accent = if (selected.size > 1) selected[cat.id]?.color else null
+                    val foreground = accent ?: MaterialTheme.colorScheme.primary
                     FilterChip(
-                        selected = selected,
+                        selected = checked,
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = foreground.copy(alpha = 0.13f),
+                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                        ),
                         onClick = { onSelectCategory(cat.id) },
-                        leadingIcon = if (selected) {
+                        leadingIcon = if (checked) {
                             {
                                 Icon(
-                                    imageVector = Icons.Rounded.Check,
+                                    painter = painterResource(R.drawable.ic_check),
+                                    tint = foreground,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -860,7 +1030,7 @@ private fun CategorySelectorStrip(
                         } else {
                             {
                                 Icon(
-                                    imageVector = Icons.Rounded.Folder,
+                                    painter = painterResource(R.drawable.ic_folder),
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -882,7 +1052,7 @@ private fun CategorySelectorStrip(
                 modifier = Modifier.testTag("manage_categories_icon_button"),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Tune,
+                    painter = painterResource(R.drawable.ic_tune),
                     contentDescription = stringResource(R.string.action_manage_categories),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -924,6 +1094,7 @@ private fun TimeframeAndPeriodCard(
                 options.forEachIndexed { index, (tf, label) ->
                     SegmentedButton(
                         selected = timeframe == tf,
+                        icon = { if (timeframe == tf) Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp)) },
                         onClick = { onSelectTimeframe(tf) },
                         shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
                         modifier = Modifier.testTag("timeframe_tab_${tf.name.lowercase()}"),
@@ -947,7 +1118,7 @@ private fun TimeframeAndPeriodCard(
                     modifier = Modifier.testTag("period_prev_button"),
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        painter = painterResource(R.drawable.ic_keyboard_arrow_left),
                         contentDescription = stringResource(R.string.action_previous_period),
                     )
                 }
@@ -974,7 +1145,7 @@ private fun TimeframeAndPeriodCard(
                             modifier = Modifier.testTag("period_today_button"),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.CalendarToday,
+                                painter = painterResource(R.drawable.ic_calendar_today),
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -987,7 +1158,7 @@ private fun TimeframeAndPeriodCard(
                         modifier = Modifier.testTag("period_next_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            painter = painterResource(R.drawable.ic_keyboard_arrow_right),
                             contentDescription = stringResource(R.string.action_next_period),
                         )
                     }
@@ -1016,30 +1187,25 @@ private fun PeriodSummaryStrip(summary: PeriodSummary) {
 
 @Composable
 private fun EntriesSectionHeader(
-    categoryName: String?,
+    categoryName: String,
     count: Int,
+    onSearch: () -> Unit,
+    searchField: (@Composable () -> Unit)?,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp),
+        Modifier.fillMaxWidth().padding(top = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.entries_section_title),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            if (!categoryName.isNullOrBlank()) {
-                Text(
-                    text = "· $categoryName",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        if (searchField != null) {
+            Box(Modifier.weight(1f).padding(end = 8.dp)) { searchField() }
+        } else {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.entries_section_title), style = MaterialTheme.typography.titleMedium)
+                Text(categoryName, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = onSearch, modifier = Modifier.testTag("entries_search")) {
+                Icon(painterResource(R.drawable.ic_search), "Search these entries")
             }
         }
         Surface(
@@ -1075,7 +1241,7 @@ private fun EmptyEntriesCard(hasAnyData: Boolean) {
                 color = MaterialTheme.colorScheme.primaryContainer,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.TableChart,
+                    painter = painterResource(R.drawable.ic_table_chart),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier
@@ -1104,13 +1270,17 @@ private fun EmptyEntriesCard(hasAnyData: Boolean) {
 private fun LoggedEntryRowCard(
     item: EnrichedLogEntry,
     timeframe: Timeframe,
+    categoryName: String? = null,
+    categoryColor: Color? = null,
+    global: Boolean = false,
+    emphasis: Float = 0f,
     onInfo: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val chartColors = LocalPulseChartColors.current
-    val timePattern = if (timeframe == Timeframe.DAY) "HH:mm:ss.SSS" else "MMM d · HH:mm:ss"
-    val timeLabel = remember(item.entry.startTimestampMillis, timeframe) {
+    val timePattern = if (global) "yyyy-MM-dd · HH:mm:ss" else if (timeframe == Timeframe.DAY) "HH:mm:ss.SSS" else "MMM d · HH:mm:ss"
+    val timeLabel = remember(item.entry.startTimestampMillis, timePattern) {
         SimpleDateFormat(timePattern, Locale.getDefault()).format(Date(item.entry.startTimestampMillis))
     }
 
@@ -1131,15 +1301,23 @@ private fun LoggedEntryRowCard(
             .fillMaxWidth()
             .testTag("entry_row_${item.entry.id}"),
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = lerp(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.colorScheme.primary, emphasis * 0.18f),
+        shadowElevation = (emphasis * 6).dp,
+        border = if (emphasis > 0f) androidx.compose.foundation.BorderStroke(
+            2.dp, MaterialTheme.colorScheme.primary.copy(alpha = emphasis),
+        ) else null,
     ) {
         Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 2.dp)) {
+            if (categoryName != null) {
+                Text(categoryName, Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.labelMedium,
+                    color = categoryColor ?: MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(Modifier.size(9.dp).clip(CircleShape).background(rateColor))
+                Box(Modifier.size(9.dp).clip(CircleShape).background(categoryColor ?: rateColor))
                 if (item.entry.text != null) {
                     Text(item.entry.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                 } else {
@@ -1174,13 +1352,13 @@ private fun LoggedEntryRowCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 IconButton(onClick = onInfo, modifier = Modifier.testTag("info_entry_${item.entry.id}")) {
-                    Icon(Icons.Rounded.Info, stringResource(R.string.entry_info), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(painterResource(R.drawable.ic_info), stringResource(R.string.entry_info), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = onEdit, modifier = Modifier.testTag("edit_entry_${item.entry.id}")) {
-                    Icon(Icons.Rounded.Edit, stringResource(R.string.edit_entry), tint = MaterialTheme.colorScheme.primary)
+                    Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.edit_entry), tint = MaterialTheme.colorScheme.primary)
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.testTag("delete_entry_${item.entry.id}")) {
-                    Icon(Icons.Rounded.DeleteOutline, stringResource(R.string.action_delete_entry), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.action_delete_entry), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -1227,11 +1405,16 @@ private fun SettingsSheetContent(
             "settings_keyboard", stringResource(R.string.keyboard_launch),
             stringResource(R.string.keyboard_launch_description), showKeyboard, onKeyboardChange,
         )
+        SettingsSwitch(
+            "settings_keyboard_return", "Show keyboard on return",
+            "Reopen the keyboard when you switch back to Tapstamp.", options.keyboardOnReturn,
+        ) { onOption(Option.KEYBOARD_ON_RETURN, it) }
         Text("Entry keyboard", style = MaterialTheme.typography.titleSmall)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             listOf("Number", "Standard").forEachIndexed { index, name ->
                 SegmentedButton(
                     selected = options.numberKeyboard == (index == 0),
+                    icon = { if (options.numberKeyboard == (index == 0)) Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp)) },
                     shape = SegmentedButtonDefaults.itemShape(index, 2),
                     onClick = { onOption(Option.NUMBER_KEYBOARD, index == 0) },
                     modifier = Modifier.testTag("keyboard_$index"),
@@ -1260,8 +1443,16 @@ private fun SettingsSheetContent(
             options.numbers.grouping,
         ) { onOption(Option.GROUPING, it) }
         Text("Data", style = MaterialTheme.typography.titleMedium)
+        SettingsSwitch(
+            "settings_confirm_entry", "Confirm deletion", "Ask before deleting a logged entry.",
+            options.confirmEntryDelete,
+        ) { onOption(Option.CONFIRM_ENTRY_DELETE, it) }
+        SettingsSwitch(
+            "settings_confirm_category", "Confirm category deletion",
+            "Ask before deleting a category and all its entries.", options.confirmDelete,
+        ) { onOption(Option.CONFIRM_DELETE, it) }
         SettingsActionCard(
-            icon = Icons.Rounded.Upload,
+            icon = R.drawable.ic_upload,
             title = stringResource(R.string.action_import),
             subtitle = stringResource(R.string.import_description),
             enabled = true,
@@ -1271,7 +1462,7 @@ private fun SettingsSheetContent(
         )
 
         SettingsActionCard(
-            icon = Icons.Rounded.Download,
+            icon = R.drawable.ic_download,
             title = stringResource(R.string.action_export_menu),
             subtitle = if (allEntriesCount > 0) {
                 if (allEntriesCount == 1) "Save CSV or JSON (1 entry)" else "Save CSV or JSON ($allEntriesCount entries)"
@@ -1285,7 +1476,7 @@ private fun SettingsSheetContent(
         )
 
         SettingsActionCard(
-            icon = Icons.Rounded.CleaningServices,
+            icon = R.drawable.ic_cleaning_services,
             title = stringResource(R.string.action_clear_category),
             subtitle = "Clear entries but keep the category ($activeCategoryName · $activeCategoryCount)",
             enabled = allEntriesCount > 0,
@@ -1295,7 +1486,7 @@ private fun SettingsSheetContent(
         )
 
         SettingsActionCard(
-            icon = Icons.Rounded.DeleteSweep,
+            icon = R.drawable.ic_delete_sweep,
             title = stringResource(R.string.action_clear_all),
             subtitle = "Remove every entry across all categories",
             enabled = allEntriesCount > 0,
@@ -1344,7 +1535,7 @@ internal fun SettingsSwitch(
 
 @Composable
 private fun SettingsActionCard(
-    icon: ImageVector,
+    @androidx.annotation.DrawableRes icon: Int,
     title: String,
     subtitle: String,
     enabled: Boolean,
@@ -1378,7 +1569,7 @@ private fun SettingsActionCard(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Icon(
-                imageVector = icon,
+                painter = painterResource(icon),
                 contentDescription = null,
                 tint = contentTint,
                 modifier = Modifier.size(22.dp),
@@ -1481,7 +1672,7 @@ private fun ExportBottomSheetContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            text = "Current category ($categoryName · $periodLabel): $periodCount entries",
+            text = "Selected categories ($categoryName · $periodLabel) · $periodCount entries",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

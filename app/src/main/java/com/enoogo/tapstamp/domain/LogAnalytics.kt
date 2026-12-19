@@ -26,6 +26,8 @@ data class EnrichedLogEntry(
 )
 
 data class ValueChartPoint(
+    val entryId: Long,
+    val categoryId: Long,
     val xFraction: Float,
     val value: Double?,
     val label: String,
@@ -35,6 +37,7 @@ data class ValueChartPoint(
 )
 
 data class RateChartPoint(
+    val categoryId: Long,
     val xFraction: Float,
     val timestampMillis: Long,
     val value: Double?,
@@ -94,7 +97,7 @@ object LogAnalyticsEngine {
             Timeframe.YEAR -> "MMM d"
         }
         val timeFmt = SimpleDateFormat(timeFmtPattern, locale).apply { this.timeZone = timeZone }
-        val fullFmt = SimpleDateFormat("MMM d, HH:mm:ss.S", locale).apply { this.timeZone = timeZone }
+        val fullFmt = SimpleDateFormat("MMM d, HH:mm:ss.SSS", locale).apply { this.timeZone = timeZone }
 
         val (valueSeries, valueTicks) = buildValueSeries(
             enriched = enriched,
@@ -127,8 +130,9 @@ object LogAnalyticsEngine {
     }
 
     fun enrichEntries(orderedEntries: List<LogEntryEntity>): List<EnrichedLogEntry> {
+        val lastByCategory = mutableMapOf<Long, LogEntryEntity>()
         return orderedEntries.mapIndexed { index, entry ->
-            val prev = orderedEntries.getOrNull(index - 1)
+            val prev = lastByCategory.put(entry.categoryId, entry)
             if (entry.value == null || prev?.value == null) {
                 EnrichedLogEntry(
                     entry = entry,
@@ -173,7 +177,9 @@ object LogAnalyticsEngine {
         // A single net rate would bridge a text gap between runs.
         val first = enriched.indexOfFirst { it.entry.value != null }
         val last = enriched.indexOfLast { it.entry.value != null }
-        val netRate = if (values.size >= 2 && last - first + 1 == values.size) {
+        val netRate = if (values.size >= 2 && last - first + 1 == values.size &&
+            enriched.all { it.entry.categoryId == enriched.first().entry.categoryId }
+        ) {
             val elapsed = enriched[last].entry.startTimestampMillis - enriched[first].entry.startTimestampMillis
             if (elapsed > 0L) (values.last() - values.first()) / (elapsed / 60_000.0) else null
         } else null
@@ -218,6 +224,8 @@ object LogAnalyticsEngine {
                 }
                 val label = timeFmt.format(Date(item.entry.startTimestampMillis))
                 ValueChartPoint(
+                    entryId = item.entry.id,
+                    categoryId = item.entry.categoryId,
                     xFraction = x.coerceIn(0f, 1f),
                     value = item.entry.value,
                     label = label,
@@ -232,15 +240,17 @@ object LogAnalyticsEngine {
 
         val bucketCount = TimePeriodHelper.bucketCount(timeframe, bounds.startMillis, timeZone)
         val grouped = enriched.groupBy { item ->
-            TimePeriodHelper.bucketIndexFor(timeframe, item.entry.startTimestampMillis, bounds.startMillis, timeZone)
+            val bucket = TimePeriodHelper.bucketIndexFor(timeframe, item.entry.startTimestampMillis, bounds.startMillis, timeZone)
+            bucket to item.entry.categoryId
         }
-        val points = grouped.keys.sorted().flatMap { bucketIdx ->
-            val items = grouped.getValue(bucketIdx)
+        val points = grouped.flatMap { (key, items) ->
+            val (bucketIdx, categoryId) = key
             val x = bucketIdx.toFloat() / (bucketCount - 1)
             val shortLabel = TimePeriodHelper.bucketLabel(timeframe, bucketIdx, bounds.startMillis, timeZone, locale)
             val fullLabel = TimePeriodHelper.bucketFullLabel(timeframe, bucketIdx, bounds.startMillis, timeZone, locale)
             val parts = mutableListOf<ValueChartPoint>()
             val run = mutableListOf<Double>()
+            var latestId = 0L
 
             fun flushNumbers() {
                 if (run.isEmpty()) return
@@ -251,6 +261,8 @@ object LogAnalyticsEngine {
                     BucketAggregation.RAW -> error("Raw data is never bucketed")
                 }
                 parts += ValueChartPoint(
+                    entryId = latestId,
+                    categoryId = categoryId,
                     xFraction = x,
                     value = value,
                     label = shortLabel,
@@ -263,10 +275,13 @@ object LogAnalyticsEngine {
 
             for ((entry) in items) {
                 if (entry.value != null) {
+                    latestId = entry.id
                     run += entry.value
                 } else {
                     flushNumbers()
                     parts += ValueChartPoint(
+                        entryId = entry.id,
+                        categoryId = categoryId,
                         xFraction = x,
                         value = null,
                         label = shortLabel,
@@ -286,7 +301,7 @@ object LogAnalyticsEngine {
                     point.copy(xFraction = left + (right - left) * index / parts.lastIndex)
                 }
             }
-        }
+        }.sortedBy { it.xFraction }
 
         val tickIndices = when (timeframe) {
             Timeframe.WEEK -> (0 until bucketCount).toList()
@@ -335,6 +350,7 @@ object LogAnalyticsEngine {
                 }
             }
             RateChartPoint(
+                categoryId = item.entry.categoryId,
                 xFraction = x.coerceIn(0f, 1f),
                 timestampMillis = item.entry.startTimestampMillis,
                 value = item.entry.value,

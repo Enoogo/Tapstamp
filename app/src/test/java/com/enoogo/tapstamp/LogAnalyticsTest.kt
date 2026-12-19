@@ -110,10 +110,9 @@ private class FakeActiveCategoryStore(initialId: Long? = null) : ActiveCategoryS
         allowText.value = enabled
     }
 
-    private val state = MutableStateFlow(initialId)
-    override val activeCategoryId: Flow<Long?> = state
-    override suspend fun setActiveCategoryId(categoryId: Long) {
-        state.value = categoryId
+    override val selectedIds = MutableStateFlow(listOfNotNull(initialId))
+    override suspend fun updateSelection(transform: (List<Long>) -> List<Long>) {
+        selectedIds.value = transform(selectedIds.value)
     }
 }
 
@@ -488,5 +487,41 @@ class LogAnalyticsTest {
         assertTrue(json.contains("\"value\": null"))
         assertTrue(json.contains("\"text\": \"停, \\\"休息\\\" 5分钟\""))
         assertTrue(json.contains("\"ratePerMinute\": null"))
+    }
+
+    @Test
+    fun multiSelectPreservesWriteTargetAndFiltersOnDelete() = runTest(testDispatcher) {
+        val repo = FakeLogEntryRepository()
+        val store = FakeActiveCategoryStore()
+        val vm = TapstampViewModel(repo, store)
+        val job = launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+        val a = repo.createCategory("A")
+        val b = repo.createCategory("B")
+        advanceUntilIdle()
+        vm.toggleCategory(a)
+        vm.toggleCategory(b)
+        advanceUntilIdle()
+        assertEquals(listOf(1L, a, b), store.selectedIds.value)
+        vm.onInputChanged("124")
+        assertTrue(vm.submitEntry())
+        advanceUntilIdle()
+        assertEquals(b, repo.entries.first().single().categoryId)
+        vm.toggleCategory(b)
+        advanceUntilIdle()
+        assertEquals(a, vm.uiState.value.activeCategory?.id)
+        assertNull(vm.uiState.value.lastCategoryValue)
+        assertEquals(0, vm.uiState.value.analytics.summary.count)
+        vm.toggleCategory(b)
+        advanceUntilIdle()
+        vm.deleteCategory(a)
+        advanceUntilIdle()
+        assertEquals(listOf(1L, b), store.selectedIds.value)
+        assertEquals(124.0, vm.uiState.value.lastCategoryValue!!, 0.0)
+        vm.toggleCategory(1)
+        vm.toggleCategory(b)
+        advanceUntilIdle()
+        assertEquals(listOf(b), store.selectedIds.value)
+        job.cancel()
     }
 }

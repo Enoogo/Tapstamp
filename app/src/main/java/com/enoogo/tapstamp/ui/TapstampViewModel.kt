@@ -42,6 +42,7 @@ data class TapstampUiState(
     val anchorMillis: Long = System.currentTimeMillis(),
     val aggregation: BucketAggregation = BucketAggregation.AVG,
     val categories: List<CategoryEntity> = emptyList(),
+    val selectedCategories: List<CategoryEntity> = emptyList(),
     val activeCategory: CategoryEntity? = null,
     val categoryEntryCounts: Map<Long, Int> = emptyMap(),
     val lastCategoryValue: Double? = null,
@@ -98,16 +99,15 @@ class TapstampViewModel(
     private val dashboard = combine(
         repository.entries,
         repository.categories,
-        activeCategoryStore.activeCategoryId,
+        activeCategoryStore.selectedIds,
         controls,
         activeCategoryStore.options,
-    ) { entries, categories, storedActiveId, ctrl, options ->
-        val activeCategory = categories.firstOrNull { it.id == storedActiveId } ?: categories.firstOrNull()
-        val categoryEntries = if (activeCategory != null) {
-            entries.filter { it.categoryId == activeCategory.id }
-        } else {
-            emptyList()
-        }
+    ) { entries, categories, storedIds, ctrl, options ->
+        val byId = categories.associateBy { it.id }
+        val selected = storedIds.mapNotNull(byId::get).ifEmpty { categories.take(1) }
+        val activeCategory = selected.lastOrNull()
+        val ids = selected.mapTo(mutableSetOf()) { it.id }
+        val categoryEntries = entries.filter { it.categoryId in ids }
         val countsByCategory = entries.groupingBy { it.categoryId }.eachCount()
         val analytics = LogAnalyticsEngine.compute(
             allEntries = categoryEntries,
@@ -124,9 +124,10 @@ class TapstampViewModel(
             anchorMillis = ctrl.anchorMillis,
             aggregation = ctrl.aggregation,
             categories = categories,
+            selectedCategories = selected,
             activeCategory = activeCategory,
             categoryEntryCounts = countsByCategory,
-            lastCategoryValue = categoryEntries.lastOrNull { it.value != null }?.value,
+            lastCategoryValue = categoryEntries.lastOrNull { it.categoryId == activeCategory?.id && it.value != null }?.value,
             analytics = analytics,
             allEntries = entries,
         )
@@ -268,6 +269,22 @@ class TapstampViewModel(
         return true
     }
 
+    fun toggleCategory(categoryId: Long) {
+        val available = uiState.value.categories.map { it.id }
+        if (categoryId !in available) return
+        viewModelScope.launch {
+            // Read and write atomically so quick successive taps do not lose a selection.
+            activeCategoryStore.updateSelection { stored ->
+                val ids = stored.filter { it in available }.ifEmpty { available.take(1) }
+                when {
+                    categoryId !in ids -> ids + categoryId
+                    ids.size > 1 -> ids - categoryId
+                    else -> ids
+                }
+            }
+        }
+    }
+
     fun selectCategory(categoryId: Long) {
         viewModelScope.launch {
             activeCategoryStore.setActiveCategoryId(categoryId)
@@ -300,7 +317,7 @@ class TapstampViewModel(
         val active = uiState.value.activeCategory ?: return
         viewModelScope.launch {
             // When the app first runs, the selection is implicit and follows the first row.
-            activeCategoryStore.setActiveCategoryId(active.id)
+            activeCategoryStore.updateSelection { it.ifEmpty { listOf(active.id) } }
             repository.reorderCategories(ids)
         }
     }
@@ -309,12 +326,11 @@ class TapstampViewModel(
         val currentCategories = uiState.value.categories
         if (currentCategories.size <= 1) return false
         val remaining = currentCategories.filterNot { it.id == categoryId }
-        val wasActive = uiState.value.activeCategory?.id == categoryId
         if (lastDeletedEntry?.categoryId == categoryId) lastDeletedEntry = null
         viewModelScope.launch {
             repository.deleteCategory(categoryId)
-            if (wasActive) {
-                remaining.firstOrNull()?.let { activeCategoryStore.setActiveCategoryId(it.id) }
+            activeCategoryStore.updateSelection { ids ->
+                (ids - categoryId).ifEmpty { listOf(remaining.first().id) }
             }
         }
         return true
@@ -394,7 +410,7 @@ class TapstampViewModel(
         } else {
             state.allEntries
         }
-        val catName = state.activeCategory?.name ?: "General"
+        val catName = state.selectedCategories.joinToString { it.name }
         val scope = if (currentPeriodOnly) {
             "$catName/${state.timeframe.name.lowercase()}:${state.analytics.bounds.label}"
         } else {

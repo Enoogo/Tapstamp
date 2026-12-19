@@ -11,9 +11,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -159,7 +156,7 @@ internal fun CategoryManager(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (renameId != null) {
-                IconButton(onClick = ::stopRename) { Icon(Icons.Rounded.Close, "Cancel rename") }
+                IconButton(onClick = ::stopRename) { Icon(painterResource(R.drawable.ic_close), "Cancel rename") }
                 Text("Rename category", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             } else if (searching) {
                 val searchFocus = remember { FocusRequester() }
@@ -167,10 +164,10 @@ internal fun CategoryManager(
                 OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true,
                     placeholder = { Text("Search categories") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
                     trailingIcon = {
                         IconButton(onClick = { query = ""; searching = false; focus.dismiss() }) {
-                            Icon(Icons.Rounded.Close, "Close search")
+                            Icon(painterResource(R.drawable.ic_close), "Close search")
                         }
                     },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Search),
@@ -180,15 +177,15 @@ internal fun CategoryManager(
                 )
             } else {
                 IconButton(onClick = ::goBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+                    Icon(painterResource(R.drawable.ic_arrow_back), "Back")
                 }
                 Text(stringResource(R.string.categories_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 IconButton(onClick = { searching = true }, modifier = Modifier.testTag("category_search")) {
-                    Icon(Icons.Rounded.Search, "Search categories")
+                    Icon(painterResource(R.drawable.ic_search), "Search categories")
                 }
             }
             IconButton(onClick = { settings = true }, modifier = Modifier.testTag("category_settings")) {
-                Icon(Icons.Rounded.Settings, "Category settings")
+                Icon(painterResource(R.drawable.ic_settings), "Category settings")
             }
         }
         if (!searching || renameId != null) {
@@ -219,7 +216,7 @@ internal fun CategoryManager(
                     modifier = Modifier.testTag(if (editing) "rename_save" else "create_category_button"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 ) {
-                    Icon(if (editing) Icons.Rounded.Check else Icons.Rounded.Add, null, Modifier.size(18.dp))
+                    Icon(if (editing) painterResource(R.drawable.ic_check) else painterResource(R.drawable.ic_add), null, Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(if (editing) "Save" else stringResource(R.string.create_category_action))
                 }
@@ -295,13 +292,13 @@ internal fun CategoryManager(
                             },
                             modifier = Modifier.testTag("rename_${cat.id}"),
                         ) {
-                            Icon(Icons.Rounded.Edit, "Rename ${cat.name}")
+                            Icon(painterResource(R.drawable.ic_edit), "Rename ${cat.name}")
                         }
                         IconButton(
                             onClick = { onRequestDeleteCategory(cat) }, enabled = categories.size > 1 && renameId == null,
                             modifier = Modifier.testTag("delete_category_${cat.id}"),
                         ) {
-                            Icon(Icons.Rounded.DeleteOutline, stringResource(R.string.action_delete_category),
+                            Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.action_delete_category),
                                 tint = if (categories.size > 1 && renameId == null) MaterialTheme.colorScheme.error else LocalContentColor.current)
                         }
                     }

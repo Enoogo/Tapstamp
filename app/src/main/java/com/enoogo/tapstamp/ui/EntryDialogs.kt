@@ -13,8 +13,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -37,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -110,7 +109,7 @@ internal fun EditEntrySheet(
                 label = { Text("Date · YYYY-MM-DD") },
                 trailingIcon = {
                     IconButton(onClick = { focus.dismiss(); pickDate = true }) {
-                        Icon(Icons.Rounded.CalendarToday, "Choose date")
+                        Icon(painterResource(R.drawable.ic_calendar_today), "Choose date")
                     }
                 },
                 singleLine = true,
