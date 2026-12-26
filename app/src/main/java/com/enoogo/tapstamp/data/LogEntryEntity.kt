@@ -32,6 +32,8 @@ data class LogEntryEntity(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val accuracyMeters: Double? = null,
+    /** A free-form remark attached to this point, independent of its value or text content. */
+    val note: String? = null,
 ) {
     init {
         require((latitude == null) == (longitude == null))

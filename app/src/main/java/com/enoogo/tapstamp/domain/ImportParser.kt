@@ -72,6 +72,7 @@ object ImportParser {
     private val columns = mapOf(
         "id" to "id", "category_id" to "categoryId", "category_name" to "categoryName",
         "value" to "value", "text" to "text", "start_timestamp_epoch_ms" to "startTimestampEpochMs",
+        "note" to "note",
         "created_at_ms" to "createdAtMillis", "latitude" to "latitude", "longitude" to "longitude",
         "accuracy_meters" to "accuracyMeters", "category_created_at_ms" to "categoryCreatedAtMillis",
     )
@@ -99,13 +100,14 @@ object ImportParser {
         val start = fields.getValue("startTimestampEpochMs")!!.toLong()
         val legacy = "createdAtMillis" !in fields
         require(legacy == (history == null))
-        if (!legacy) require(fields.keys.containsAll(columns.values))
+        if (!legacy) require(fields.keys.containsAll(columns.values - "note"))
         return ImportRow(
             entry = LogEntryEntity(
                 id = id("id"),
                 categoryId = id("categoryId"),
                 value = fields.getValue("value")?.toDouble(),
                 text = fields.getValue("text"),
+                note = fields["note"],
                 startTimestampMillis = start,
                 createdAtMillis = if (legacy) start else fields.getValue("createdAtMillis")!!.toLong(),
                 history = history.orEmpty(),

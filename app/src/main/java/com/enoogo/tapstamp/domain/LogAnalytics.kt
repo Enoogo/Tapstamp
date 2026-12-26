@@ -34,6 +34,7 @@ data class ValueChartPoint(
     val detailTitle: String,
     val detailSubtitle: String,
     val count: Int,
+    val note: String? = null,
 )
 
 data class RateChartPoint(
@@ -232,6 +233,7 @@ object LogAnalyticsEngine {
                     detailTitle = item.entry.text ?: numbers.formatValue(requireNotNull(item.entry.value)),
                     detailSubtitle = "Start ${fullFmt.format(Date(item.entry.startTimestampMillis))}",
                     count = 1,
+                    note = item.entry.note,
                 )
             }
             val ticks = buildRawTimeTicks(points)
@@ -251,6 +253,7 @@ object LogAnalyticsEngine {
             val parts = mutableListOf<ValueChartPoint>()
             val run = mutableListOf<Double>()
             var latestId = 0L
+            var latestNote: String? = null
 
             fun flushNumbers() {
                 if (run.isEmpty()) return
@@ -269,14 +272,17 @@ object LogAnalyticsEngine {
                     detailTitle = "${numbers.formatValue(value)} ($tag)",
                     detailSubtitle = "$fullLabel · ${run.size} ${if (run.size == 1) "entry" else "entries"}",
                     count = run.size,
+                    note = latestNote,
                 )
                 run.clear()
+                latestNote = null
             }
 
             for ((entry) in items) {
                 if (entry.value != null) {
                     latestId = entry.id
                     run += entry.value
+                    latestNote = entry.note
                 } else {
                     flushNumbers()
                     parts += ValueChartPoint(
@@ -288,6 +294,7 @@ object LogAnalyticsEngine {
                         detailTitle = requireNotNull(entry.text),
                         detailSubtitle = "Start ${fullFmt.format(Date(entry.startTimestampMillis))}",
                         count = 1,
+                        note = entry.note,
                     )
                 }
             }

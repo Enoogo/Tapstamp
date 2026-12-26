@@ -37,7 +37,12 @@ class DatabaseMigrationTest {
             db.version = 2
         }
         val db = Room.databaseBuilder(context, TapstampDatabase::class.java, name)
-            .addMigrations(TapstampDatabase.MIGRATION_2_3, TapstampDatabase.MIGRATION_3_4, TapstampDatabase.MIGRATION_4_5).build()
+            .addMigrations(
+                TapstampDatabase.MIGRATION_2_3,
+                TapstampDatabase.MIGRATION_3_4,
+                TapstampDatabase.MIGRATION_4_5,
+                TapstampDatabase.MIGRATION_5_6,
+            ).build()
         try {
             runBlocking {
                 val dao = db.logEntryDao()

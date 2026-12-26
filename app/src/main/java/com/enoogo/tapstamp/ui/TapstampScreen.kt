@@ -177,6 +177,8 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
     var showClearAllDialog by remember { mutableStateOf(false) }
     var showClearCategoryDialog by remember { mutableStateOf(false) }
     var categoryPendingDelete by remember { mutableStateOf<CategoryEntity?>(null) }
+    var noteEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showPendingNote by rememberSaveable { mutableStateOf(false) }
     var exportPeriodOnly by rememberSaveable { mutableStateOf(false) }
 
     var pendingDeleteId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -446,6 +448,7 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
                             global = true,
                             onInfo = { infoId = item.entry.id },
                             onEdit = { editingId = item.entry.id },
+                            onNote = { noteEntryId = item.entry.id },
                             onDelete = { requestDelete(item.entry) },
                         )
                     }
@@ -542,12 +545,14 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
                                 allowText = uiState.allowText,
                                 inputText = uiState.inputText,
                                 pendingTimestampMillis = uiState.pendingStartTimestampMillis,
+                                pendingNote = uiState.pendingNote,
                                 inputError = uiState.inputError,
                                 activeCategoryName = uiState.activeCategory?.name ?: "General",
                                 lastCategoryValue = uiState.lastCategoryValue,
                                 focusRequester = focusRequester,
                                 onInputChanged = viewModel::onInputChanged,
                                 onClearInput = viewModel::clearInput,
+                                onEditPendingNote = { inputFocus.dismiss(); showPendingNote = true },
                                 onSubmit = handleSubmit,
                                 inputFocus = inputFocus,
                             )
@@ -608,6 +613,7 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
                                     emphasis = if (highlightedId == enriched.entry.id) highlight.value else 0f,
                                     onInfo = { infoId = enriched.entry.id },
                                     onEdit = { editingId = enriched.entry.id },
+                                    onNote = { noteEntryId = enriched.entry.id },
                                     onDelete = { requestDelete(enriched.entry) },
                                 )
                             }
@@ -653,8 +659,9 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
 
     editingId?.let { id ->
         uiState.allEntries.find { it.id == id }?.let { entry ->
-            EditEntrySheet(entry, uiState.allowText, onDismiss = { editingId = null }) { value, text, timestamp ->
+            EditEntrySheet(entry, uiState.allowText, onDismiss = { editingId = null }) { value, text, timestamp, note ->
                 viewModel.editEntry(id, value, text, timestamp)
+                viewModel.setEntryNote(id, note)
                 editingId = null
             }
         }
@@ -663,6 +670,28 @@ private fun Dashboard(viewModel: TapstampViewModel, uiState: TapstampUiState, mo
         uiState.allEntries.find { it.id == id }?.let { entry ->
             EntryInfoSheet(entry, onDismiss = { infoId = null })
         }
+    }
+    if (showPendingNote) {
+        EntryNoteDialog(
+            initialNote = uiState.pendingNote,
+            onDismiss = { showPendingNote = false },
+            onSave = {
+                viewModel.setPendingNote(it)
+                showPendingNote = false
+            },
+        )
+    }
+    noteEntryId?.let { id ->
+        uiState.allEntries.find { it.id == id }?.let { entry ->
+            EntryNoteDialog(
+                initialNote = entry.note.orEmpty(),
+                onDismiss = { noteEntryId = null },
+                onSave = {
+                    viewModel.setEntryNote(id, it)
+                    noteEntryId = null
+                },
+            )
+        } ?: run { noteEntryId = null }
     }
 
     if (showSettingsSheet) {
@@ -785,12 +814,14 @@ private fun QuickLogInputCard(
     allowText: Boolean,
     inputText: String,
     pendingTimestampMillis: Long?,
+    pendingNote: String,
     inputError: Boolean,
     activeCategoryName: String,
     lastCategoryValue: Double?,
     focusRequester: FocusRequester,
     onInputChanged: (String) -> Unit,
     onClearInput: () -> Unit,
+    onEditPendingNote: () -> Unit,
     onSubmit: () -> Unit,
     inputFocus: InputFocus,
 ) {
@@ -936,9 +967,29 @@ private fun QuickLogInputCard(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.weight(1f),
                     ) {
+                        IconButton(
+                            onClick = onEditPendingNote,
+                            modifier = Modifier.size(36.dp).testTag("pending_note_button"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_note_add),
+                                contentDescription = stringResource(R.string.entry_note_button),
+                                tint = badgeFg,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        if (pendingNote.isNotBlank()) {
+                            Text(
+                                text = "Note: ${pendingNote.trim()}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = badgeFg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         if (pendingTimestampMillis != null || lastCategoryValue != null) {
                             Icon(
                                 if (pendingTimestampMillis != null) painterResource(R.drawable.ic_fiber_manual_record) else painterResource(R.drawable.ic_schedule),
@@ -1276,6 +1327,7 @@ private fun LoggedEntryRowCard(
     emphasis: Float = 0f,
     onInfo: () -> Unit,
     onEdit: () -> Unit,
+    onNote: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val chartColors = LocalPulseChartColors.current
@@ -1344,6 +1396,27 @@ private fun LoggedEntryRowCard(
                     }
                 }
             }
+            item.entry.note?.takeIf { it.isNotBlank() }?.let { note ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 19.dp, end = 8.dp, top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_note_add),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = note,
+                        modifier = Modifier.padding(start = 6.dp).weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = timeLabel,
@@ -1353,6 +1426,9 @@ private fun LoggedEntryRowCard(
                 )
                 IconButton(onClick = onInfo, modifier = Modifier.testTag("info_entry_${item.entry.id}")) {
                     Icon(painterResource(R.drawable.ic_info), stringResource(R.string.entry_info), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onNote, modifier = Modifier.testTag("note_entry_${item.entry.id}")) {
+                    Icon(painterResource(R.drawable.ic_note_add), stringResource(R.string.entry_note_button), tint = MaterialTheme.colorScheme.primary)
                 }
                 IconButton(onClick = onEdit, modifier = Modifier.testTag("edit_entry_${item.entry.id}")) {
                     Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.edit_entry), tint = MaterialTheme.colorScheme.primary)

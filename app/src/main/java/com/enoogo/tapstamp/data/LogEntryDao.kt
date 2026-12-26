@@ -21,6 +21,9 @@ interface LogEntryDao {
         WHERE id = :id AND createdAtMillis = :created""")
     suspend fun setLocation(id: Long, created: Long, lat: Double, lon: Double, accuracy: Double?)
 
+    @Query("UPDATE log_entries SET note = :note WHERE id = :id")
+    suspend fun setNote(id: Long, note: String?)
+
     @Insert
     suspend fun insert(entry: LogEntryEntity): Long
 

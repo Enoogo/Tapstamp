@@ -56,7 +56,7 @@ object ExportSerializer {
             this.timeZone = timeZone
         }
         val sb = StringBuilder()
-        sb.appendLine("id,category_id,category_name,value,start_timestamp_iso,start_timestamp_epoch_ms,delta_value,elapsed_minutes,rate_per_minute,rate_status,text,created_at_ms,latitude,longitude,accuracy_meters,history,category_created_at_ms")
+        sb.appendLine("id,category_id,category_name,value,start_timestamp_iso,start_timestamp_epoch_ms,delta_value,elapsed_minutes,rate_per_minute,rate_status,text,note,created_at_ms,latitude,longitude,accuracy_meters,history,category_created_at_ms")
         enriched.forEach { item ->
             val iso = isoFormat.format(Date(item.entry.startTimestampMillis))
             val catName = categoryNamesById[item.entry.categoryId] ?: "General"
@@ -81,6 +81,7 @@ object ExportSerializer {
                     rateStr,
                     statusStr,
                     escapeCsv(item.entry.text.orEmpty()),
+                    escapeCsv(item.entry.note.orEmpty()),
                     item.entry.createdAtMillis.toString(),
                     item.entry.latitude?.toString().orEmpty(),
                     item.entry.longitude?.toString().orEmpty(),
@@ -128,6 +129,7 @@ object ExportSerializer {
             sb.appendLine("      \"categoryName\": ${jsonString(catName)},")
             sb.appendLine("      \"value\": ${item.entry.value?.let(::formatJsonDouble) ?: "null"},")
             sb.appendLine("      \"text\": ${item.entry.text?.let(::jsonString) ?: "null"},")
+            sb.appendLine("      \"note\": ${item.entry.note?.let(::jsonString) ?: "null"},")
             sb.appendLine("      \"startTimestampIso\": ${jsonString(iso)},")
             sb.appendLine("      \"startTimestampEpochMs\": ${item.entry.startTimestampMillis},")
             sb.appendLine("      \"createdAtMillis\": ${item.entry.createdAtMillis},")

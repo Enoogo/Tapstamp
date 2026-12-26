@@ -175,7 +175,7 @@ fun ValuesLineChartCard(
                     points.map { point ->
                         PlotPoint(point.xFraction, point.value?.let { heightFraction(it, range) },
                             point.categoryId, point.detailTitle, point.detailSubtitle, point.label,
-                            entryId = point.entryId)
+                            entryId = point.entryId, note = point.note)
                     }
                 }
                 InteractivePlot(series, xTicks, range, categories,
@@ -307,6 +307,7 @@ internal data class PlotPoint(
     val label: String,
     val status: RateStatus? = null,
     val entryId: Long? = null,
+    val note: String? = null,
 ) {
     val hollow get() = status == RateStatus.Baseline || status is RateStatus.InvalidInterval
 }
@@ -356,6 +357,7 @@ private fun InteractivePlot(
     SelectedPointBanner(
         title = active.title,
         subtitle = active.subtitle,
+        note = active.note,
         category = if (multi) categories[active.categoryId]?.name else null,
         selectedIndex = selected,
         pointCount = points.size,
@@ -471,6 +473,7 @@ private fun androidx.compose.foundation.layout.RowScope.ChartHeading(title: Stri
 private fun SelectedPointBanner(
     title: String,
     subtitle: String,
+    note: String?,
     category: String?,
     onJump: (() -> Unit)?,
     selectedIndex: Int,
@@ -512,6 +515,15 @@ private fun SelectedPointBanner(
                         maxLines = if (LocalNumbers.current.wrap) Int.MAX_VALUE else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    note?.takeIf { it.isNotBlank() }?.let {
+                        Text(
+                            text = "Note: $it",
+                            style = NumericCaptionStyle,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = if (LocalNumbers.current.wrap) Int.MAX_VALUE else 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 if (onJump != null) {
                     IconButton(onClick = onJump, modifier = Modifier.testTag("jump_to_entry")) {

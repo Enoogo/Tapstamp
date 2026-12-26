@@ -8,8 +8,10 @@ internal class EntrySearch(query: String, private val numbers: NumberFormatter) 
 
     fun matches(entry: LogEntryEntity): Boolean {
         if (term.isEmpty()) return true
-        entry.text?.let { return it.contains(term, ignoreCase = true) }
-        val number = requireNotNull(entry.value)
+        if (entry.text?.contains(term, ignoreCase = true) == true ||
+            entry.note?.contains(term, ignoreCase = true) == true
+        ) return true
+        val number = entry.value ?: return false
         if (digits.isEmpty()) return false
         return numbers.full(number).replace(",", "").contains(digits) ||
             numbers.formatValue(number).replace(",", "").contains(digits, ignoreCase = true) ||

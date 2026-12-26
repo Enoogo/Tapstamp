@@ -12,6 +12,7 @@ interface LogEntryRepository {
     suspend fun insert(entry: LogEntryEntity): Long
 
     suspend fun edit(id: Long, value: Double?, text: String?, timestamp: Long, editedAt: Long)
+    suspend fun setNote(id: Long, note: String?) {}
     suspend fun attachLocation(id: Long, created: Long, point: EntryLocation)
     suspend fun merge(rows: List<ImportRow>): Int
 
@@ -54,6 +55,10 @@ class RoomLogEntryRepository(
 
     override suspend fun attachLocation(id: Long, created: Long, point: EntryLocation) {
         dao.setLocation(id, created, point.latitude, point.longitude, point.accuracyMeters)
+    }
+
+    override suspend fun setNote(id: Long, note: String?) {
+        dao.setNote(id, note)
     }
 
     override suspend fun merge(rows: List<ImportRow>): Int = database.withTransaction {

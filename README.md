@@ -4,7 +4,9 @@ Tapstamp 是一款离线 Android 记录工具。开始输入时就锁定时间�
 
 [下载签名 APK](https://github.com/Enoogo/Tapstamp/releases/latest) · Android 7.0 及以上 · `com.enoogo.tapstamp`
 
-## Tapstamp 1.4.0
+## Tapstamp 1.5.0
+
+Logged entries can now carry an independent remark. Use the small remark button below the main input to attach a remark to the next point, or use the remark button beside a logged entry to add or change one. Remarks are included in entry details, CSV and JSON backups, and the selected-point banner in the Recorded Values chart. The remark editor always uses the standard keyboard.
 
 点击分类标签可以同时选择多个分类，再点一次取消选择。至少保留一个分类，重启后会恢复选择。输入卡片右下角显示写入目标。新记录只写入最后选中的分类，留空回车也只重复这个分类的上一个数字。进入分类管理，点一个分类或新建分类，可切回单选。
 
@@ -83,7 +85,7 @@ Tapstamp 是一款离线 Android 记录工具。开始输入时就锁定时间�
 
 ## 从旧版安装
 
-Tapstamp 1.4.0 可直接覆盖安装到使用相同签名的 1.1.0、1.2.0 或 1.3.0，无需卸载或手动搬迁数据。旧版 PulseLog 使用不同的 Android 包名，两款应用可并存，数据各自独立。旧版数据不会自动转入 Tapstamp，请在卸载旧版前先导出需要保留的记录。
+Tapstamp 1.5.0 可直接覆盖安装到使用相同签名的 1.1.0、1.2.0、1.3.0 或 1.4.0，无需卸载或手动搬迁数据。旧版 PulseLog 使用不同的 Android 包名，两款应用可并存，数据各自独立。旧版数据不会自动转入 Tapstamp，请在卸载旧版前先导出需要保留的记录。
 
 ## 构建与测试
 

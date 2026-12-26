@@ -37,6 +37,7 @@ data class TapstampUiState(
     val allowText: Boolean = false,
     val inputText: String = "",
     val pendingStartTimestampMillis: Long? = null,
+    val pendingNote: String = "",
     val inputError: Boolean = false,
     val timeframe: Timeframe = Timeframe.DAY,
     val anchorMillis: Long = System.currentTimeMillis(),
@@ -64,6 +65,7 @@ private data class FilterControls(
 private data class InputDraftState(
     val inputText: String = "",
     val pendingStartTimestampMillis: Long? = null,
+    val pendingNote: String = "",
     val inputError: Boolean = false,
 )
 
@@ -140,6 +142,7 @@ class TapstampViewModel(
         data.copy(
             inputText = draft.inputText,
             pendingStartTimestampMillis = draft.pendingStartTimestampMillis,
+            pendingNote = draft.pendingNote,
             inputError = draft.inputError,
             allowText = allowText,
             showKeyboard = keyboard,
@@ -195,6 +198,11 @@ class TapstampViewModel(
         }
     }
 
+    fun setEntryNote(id: Long, note: String?) {
+        val normalized = note?.trim()?.takeIf { it.isNotEmpty() }
+        viewModelScope.launch { repository.setNote(id, normalized) }
+    }
+
     fun setAllowText(enabled: Boolean) {
         viewModelScope.launch { activeCategoryStore.setAllowText(enabled) }
     }
@@ -218,7 +226,11 @@ class TapstampViewModel(
     }
 
     fun clearInput() {
-        inputDraft.value = InputDraftState()
+        inputDraft.update { it.copy(inputText = "", pendingStartTimestampMillis = null, inputError = false) }
+    }
+
+    fun setPendingNote(note: String?) {
+        inputDraft.update { it.copy(pendingNote = note?.trim().orEmpty()) }
     }
 
     fun submitEntry(): Boolean {
@@ -235,6 +247,7 @@ class TapstampViewModel(
             return false
         }
         val capturedTimestamp = draft.pendingStartTimestampMillis ?: clockMillis()
+        val note = draft.pendingNote.trim().takeIf { it.isNotEmpty() }
 
         inputDraft.value = InputDraftState()
         controls.update { current ->
@@ -262,6 +275,7 @@ class TapstampViewModel(
                 startTimestampMillis = capturedTimestamp,
                 createdAtMillis = clockMillis(),
                 categoryId = ensuredCategoryId,
+                note = note,
             )
             val id = repository.insert(entry)
             if (state.recordLocation && uiState.value.recordLocation) captureLocation(id, entry.createdAtMillis)

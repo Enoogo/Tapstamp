@@ -68,6 +68,12 @@
     <string name="next_point">Next point</string>
     <string name="entry_info">Entry details</string>
     <string name="edit_entry">Edit entry</string>
+    <string name="entry_note_label">Remark</string>
+    <string name="add_entry_note">Add remark</string>
+    <string name="edit_entry_note">Edit remark</string>
+    <string name="entry_note_button">Add or edit remark</string>
+    <string name="entry_note_hint">Optional remark for this point</string>
+    <string name="note_saved">Remark</string>
     <string name="save_entry">Save changes</string>
     <string name="keyboard_launch">Show keyboard on launch</string>
     <string name="keyboard_launch_description">Open the keyboard once when Tapstamp starts.</string>

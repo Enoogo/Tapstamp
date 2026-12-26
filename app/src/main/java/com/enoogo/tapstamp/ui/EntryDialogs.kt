@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -28,12 +29,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -58,13 +63,50 @@ internal fun parseEntryTime(date: String, time: String): Long? {
     return runCatching { format.parse(input) }.getOrNull()?.takeIf { format.format(it) == input }?.time
 }
 
+@Composable
+internal fun EntryNoteDialog(
+    initialNote: String,
+    onDismiss: () -> Unit,
+    onSave: (String?) -> Unit,
+) {
+    var note by rememberSaveable(initialNote) { mutableStateOf(initialNote) }
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.entry_note_label)) },
+        text = {
+            OutlinedTextField(
+                value = note,
+                onValueChange = { note = it },
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).testTag("entry_note_input"),
+                label = { Text(stringResource(R.string.entry_note_hint)) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                singleLine = false,
+                maxLines = 5,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(note.trim().takeIf(String::isNotEmpty)) },
+                modifier = Modifier.testTag("save_entry_note"),
+            ) { Text(stringResource(R.string.save_entry)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun EditEntrySheet(
     entry: LogEntryEntity,
     allowText: Boolean,
     onDismiss: () -> Unit,
-    onSave: (Double?, String?, Long) -> Unit,
+    onSave: (Double?, String?, Long, String?) -> Unit,
 ) {
     val numbers = LocalNumbers.current
     val start = entry.startTimestampMillis
@@ -73,6 +115,7 @@ internal fun EditEntrySheet(
     var date by rememberSaveable(entry.id) { mutableStateOf(originalDate) }
     var time by rememberSaveable(entry.id) { mutableStateOf(originalTime) }
     var content by rememberSaveable(entry.id) { mutableStateOf(entry.text ?: numbers.editable(requireNotNull(entry.value))) }
+    var note by rememberSaveable(entry.id) { mutableStateOf(entry.note.orEmpty()) }
     var pickDate by rememberSaveable { mutableStateOf(false) }
     val textEnabled = allowText || entry.text != null
     val number = if (entry.text == content) null else NumberInputParser.parseOrNull(content.trim())
@@ -104,6 +147,15 @@ internal fun EditEntrySheet(
                 isError = invalidValue,
             )
             OutlinedTextField(
+                value = note,
+                onValueChange = { note = it },
+                modifier = focus.field.fillMaxWidth().testTag("edit_note"),
+                label = { Text(stringResource(R.string.entry_note_label)) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                singleLine = false,
+                maxLines = 4,
+            )
+            OutlinedTextField(
                 value = date, onValueChange = { date = it },
                 modifier = focus.field.fillMaxWidth().testTag("edit_date"),
                 label = { Text("Date · YYYY-MM-DD") },
@@ -133,7 +185,7 @@ internal fun EditEntrySheet(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
                 Button(
-                    onClick = { timestamp?.let { onSave(number, text, it) } },
+                    onClick = { timestamp?.let { onSave(number, text, it, note.trim().takeIf(String::isNotEmpty)) } },
                     enabled = timestamp != null && !invalidValue,
                     modifier = Modifier.testTag("save_entry"),
                 ) { Text(stringResource(R.string.save_entry)) }
@@ -189,6 +241,9 @@ internal fun EntryInfoSheet(entry: LogEntryEntity, onDismiss: () -> Unit) {
                             modifier = if (numbers.wrap || entry.text != null) Modifier
                                 else Modifier.horizontalScroll(rememberScrollState()),
                         )
+                        entry.note?.takeIf { it.isNotBlank() }?.let {
+                            Text("Note: $it", style = type.bodyMedium, color = colors.onSurfaceVariant)
+                        }
                         Text(stamp(entry.startTimestampMillis), style = type.bodyMedium)
                         Text("Created ${stamp(entry.createdAtMillis)}", style = type.bodySmall)
                         if (entry.latitude != null) {
